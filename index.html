@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>El corazón delator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&display=swap" rel="stylesheet">
+<style>
+:root { --ink:#07080a; --paper:#d8d2c2; --dim:#8a877d; --eye:#a9bfd0; --lamp:#c9903f; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--ink); color: var(--paper); font-family: 'IM Fell English', Georgia, serif; min-height: 100vh; overflow-x: hidden; }
+
+/* Atmósfera: linterna, viñeta y grano */
+#lamp { position: fixed; inset: 0; pointer-events: none; z-index: 0; --x: 50%; --y: 28%;
+  background: radial-gradient(circle 45vmax at var(--x) var(--y), rgba(201,144,63,.17), rgba(201,144,63,.05) 45%, transparent 72%);
+  animation: flicker 7s infinite; }
+@keyframes flicker { 0%,100%{opacity:1} 8%{opacity:.82} 11%{opacity:1} 47%{opacity:.92} 50%{opacity:.78} 53%{opacity:1} 80%{opacity:.9} }
+#vignette { position: fixed; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,.88) 100%); }
+#grain { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: .09; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+
+main { position: relative; z-index: 3; max-width: 62rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+
+/* Cabecera con el ojo */
+header { text-align: center; margin-bottom: 2.2rem; }
+.eye { position: relative; width: 84px; height: 40px; margin: 0 auto 1.1rem; border-radius: 50%; overflow: hidden;
+  background: #0b0d10; border: 1px solid rgba(169,191,208,.28); box-shadow: 0 0 26px rgba(169,191,208,.12);
+  animation: blink 10s infinite; transform-origin: center; }
+.iris { position: absolute; top: 5px; left: 27px; width: 30px; height: 30px; border-radius: 50%; transition: transform .25s ease-out;
+  background: radial-gradient(circle, #040506 0 4px, #dbe7ef 5px, #9db4c5 55%, #4e6274 100%); }
+.iris::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.55), transparent 55%); }
+@keyframes blink { 0%,94%,100%{transform:scaleY(1)} 96.5%{transform:scaleY(.05)} }
+h1 { margin: 0; font-family: 'IM Fell English SC', Georgia, serif; font-weight: 400; font-size: clamp(1.7rem, 5vw, 2.6rem); letter-spacing: .14em; }
+.by { margin: .35rem 0 0; color: var(--dim); font-style: italic; }
+
+/* Vistas */
+nav { display: flex; justify-content: center; gap: 1.4rem; margin-bottom: 2rem; }
+.tab { background: none; border: 0; border-bottom: 1px solid transparent; padding: .2rem 0; cursor: pointer; font: inherit; font-size: 1.05rem; color: var(--dim); letter-spacing: .04em; }
+.tab:hover { color: var(--paper); }
+.tab.active { color: var(--lamp); border-bottom-color: var(--lamp); }
+
+/* Textos sobre la oscuridad, alineados por filas */
+#grid { font-size: clamp(1.1rem, 2.3vw, 1.3rem); line-height: 1.8; }
+.head, .row { display: grid; grid-template-columns: 1fr 1fr; }
+.head { margin-bottom: .5rem; padding-bottom: .5rem; border-bottom: 1px solid rgba(216,210,194,.18); align-items: baseline; }
+.head > div { display: flex; justify-content: space-between; align-items: baseline; }
+.head > .en { padding-right: 1.4rem; } .head > .es { padding-left: 1.4rem; }
+.row { border-bottom: 1px solid rgba(216,210,194,.06); }
+.row > .en { border-right: 1px solid rgba(216,210,194,.16); }
+.lang { font-family: 'IM Fell English SC', Georgia, serif; letter-spacing: .18em; color: var(--dim); }
+.tts { background: none; border: 1px solid rgba(201,144,63,.4); color: var(--lamp); font: inherit; font-size: .95rem; padding: .15rem .8rem; border-radius: 2px; cursor: pointer; }
+.tts:hover { background: rgba(201,144,63,.12); }
+.tts.on { background: var(--lamp); color: var(--ink); }
+.segment { cursor: pointer; transition: color .25s, background-color .25s, text-shadow .25s; }
+.en.segment { padding: .7rem 1.4rem .7rem .2rem; } .es.segment { padding: .7rem .2rem .7rem 1.4rem; }
+.segment:hover { color: #fff; }
+.highlight-active { color: #fff; background: rgba(201,144,63,.13); text-shadow: 0 0 14px rgba(201,144,63,.55); }
+.only-es .head, .only-es .row, .only-en .head, .only-en .row { grid-template-columns: 1fr; }
+.only-es .en, .only-en .es { display: none; }
+.only-en .row > .en { border-right: 0; }
+.only-en .en.segment, .only-es .es.segment, .only-en .head > .en, .only-es .head > .es { padding-left: .2rem; padding-right: .2rem; }
+
+/* Literal ↔ mi versión */
+.swap { cursor: pointer; border-bottom: 1px dotted var(--lamp); color: #ecd9b5; transition: color .3s; }
+.swap:hover { background: rgba(201,144,63,.16); }
+.swap.literal { color: var(--eye); border-bottom-color: var(--eye); font-style: italic; }
+
+@media (max-width: 760px) {
+  .split .row { grid-template-columns: 1fr; padding: .5rem 0; }
+  .split .row > .en { border-right: 0; }
+  .split .en.segment, .split .es.segment { padding: .3rem .5rem; }
+  .split .en.segment { color: #b3aea0; }
+  .split .es.segment { border-left: 2px solid rgba(201,144,63,.4); }
+  .split .head > .en, .split .head > .es { padding: 0 .3rem; }
+}
+@media (prefers-reduced-motion: reduce) { #lamp, .eye { animation: none; } }
+</style>
+</head>
+<body>
+<div id="lamp"></div><div id="vignette"></div><div id="grain"></div>
+
+<main>
+  <header>
+    <div class="eye" id="eye"><div class="iris" id="iris"></div></div>
+    <h1>El corazón delator</h1>
+    <p class="by">Edgar Allan Poe</p>
+  </header>
+
+  <nav>
+    <button class="tab" data-mode="split">Paralelo</button>
+    <button class="tab" data-mode="es">Español</button>
+    <button class="tab" data-mode="en">English</button>
+  </nav>
+
+  <div id="grid" class="split">
+    <div class="head">
+      <div class="en"><span class="lang">English</span><button class="tts" id="ttsEn" onclick="toggleTTS('en')">▶ Escuchar</button></div>
+      <div class="es"><span class="lang">Español</span><button class="tts" id="ttsEs" onclick="toggleTTS('es')">▶ Escuchar</button></div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="1">It is impossible to say how the idea first entered my head.</div>
+      <div class="segment es" data-id="1">Es imposible decir como la idea entró en mi cabeza.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="2">There was no reason for what I did.</div>
+      <div class="segment es" data-id="2">No había motivos para lo que hice.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="3">I did not hate the old man; I even loved him.</div>
+      <div class="segment es" data-id="3">No odiaba al viejo, todo lo contrario, lo quería.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="4">He had never hurt me.</div>
+      <div class="segment es" data-id="4">Él nunca me hizo daño.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="5">I did not want his money.</div>
+      <div class="segment es" data-id="5">Yo no quería su dinero.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="6">I think it was his eye.</div>
+      <div class="segment es" data-id="6">Creo que fue su ojo.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="7">His eye was like the eye of a vulture, the eye of one of those terrible birds that watch and wait while an animal dies, and then fall upon the dead body and pull it to pieces to eat it.</div>
+      <div class="segment es" data-id="7">Su ojo era como el ojo de un buitre, el ojo de una de esas horribles aves que miran y esperan hasta que un animal fallece y luego se lanzan sobre el cadáver y lo <span class="swap" data-mine="desmiembran" data-literal="rompen en pedazos">desmiembran</span> para comerlo.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="8">When the old man looked at me with his vulture eye a cold feeling went up and down my back; even my blood became cold.</div>
+      <div class="segment es" data-id="8">Cuando el viejo me miró con su ojo de buitre, <span class="swap" data-mine="un gélido escalofrío recorrió toda mi espalda, helando mi sangre" data-literal="un sentimiento frío subió y bajó por mi espalda; incluso mi sangre se volvió fría">un gélido escalofrío recorrió toda mi espalda, helando mi sangre</span>.</div>
+    </div>
+    <div class="row">
+      <div class="segment en" data-id="9">And so, I finally decided I had to kill the old man and close that eye forever!</div>
+      <div class="segment es" data-id="9">Y entonces, al final de todo, decidí que tenía que matar al viejo y… <span class="swap" data-mine="¡hacer que su ojo se cierre para siempre!" data-literal="¡cerrar ese ojo para siempre!">¡hacer que su ojo se cierre para siempre!</span></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const segments = document.querySelectorAll('.segment');
+
+/* Resaltado sincronizado */
+function clearHighlights() { segments.forEach(s => s.classList.remove('highlight-active')); }
+function highlightId(id) {
+  clearHighlights();
+  document.querySelectorAll(`.segment[data-id="${id}"]`).forEach(m => m.classList.add('highlight-active'));
+}
+segments.forEach(seg => seg.addEventListener('click', () => {
+  const was = seg.classList.contains('highlight-active');
+  clearHighlights();
+  if (!was) highlightId(seg.dataset.id);
+}));
+
+/* Literal ↔ mi versión */
+document.querySelectorAll('.swap').forEach(el => el.addEventListener('click', e => {
+  e.stopPropagation();
+  const lit = el.classList.toggle('literal');
+  el.textContent = lit ? el.dataset.literal : el.dataset.mine;
+}));
+
+/* Vistas */
+function setViewMode(mode) {
+  document.getElementById('grid').className = mode === 'split' ? 'split' : 'only-' + mode;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.mode === mode));
+  stopTTS();
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => setViewMode(t.dataset.mode)));
+
+/* Linterna y ojo siguen el dedo o el cursor */
+const lamp = document.getElementById('lamp'), eye = document.getElementById('eye'), iris = document.getElementById('iris');
+function track(e) {
+  lamp.style.setProperty('--x', e.clientX + 'px');
+  lamp.style.setProperty('--y', e.clientY + 'px');
+  const r = eye.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200);
+  iris.style.transform = `translate(${dx / d * 18 * k}px, ${dy / d * 4 * k}px)`;
+}
+window.addEventListener('pointermove', track);
+window.addEventListener('pointerdown', track);
+
+/* TTS */
+const synthTTS = window.speechSynthesis;
+let voices = [], ttsSession = 0, currentLang = null, currentUtterance = null;
+function loadVoices() { if (synthTTS) voices = synthTTS.getVoices(); }
+loadVoices();
+if (synthTTS) synthTTS.addEventListener('voiceschanged', loadVoices);
+
+function pickVoice(lang) {
+  const norm = v => v.lang.toLowerCase().replace('_', '-');
+  const list = voices.filter(v => norm(v).startsWith(lang));
+  if (!list.length) return null;
+  const prefs = lang === 'es' ? ['es-co', 'es-419', 'es-mx', 'es-us', 'es-es'] : ['en-us', 'en-gb'];
+  for (const p of prefs) { const v = list.find(v => norm(v).startsWith(p)); if (v) return v; }
+  return list[0];
+}
+function setTTSButtons(playing) {
+  [['en', 'ttsEn'], ['es', 'ttsEs']].forEach(([lang, id]) => {
+    const b = document.getElementById(id), on = lang === playing;
+    b.textContent = on ? '■ Detener' : '▶ Escuchar';
+    b.classList.toggle('on', on);
+  });
+}
+function stopTTS() {
+  ttsSession++; currentLang = null;
+  if (synthTTS) synthTTS.cancel();
+  setTTSButtons(null); clearHighlights();
+}
+function toggleTTS(lang) {
+  if (!synthTTS || typeof SpeechSynthesisUtterance === 'undefined') { alert('Tu navegador no soporta síntesis de voz.'); return; }
+  if (currentLang === lang) { stopTTS(); return; }
+  stopTTS(); loadVoices();
+  const session = ++ttsSession; currentLang = lang; setTTSButtons(lang);
+  const queue = Array.from(document.querySelectorAll('.segment.' + lang));
+  setTimeout(() => { if (session === ttsSession) speakNext(queue, lang, session); }, 120);
+}
+function speakNext(queue, lang, session) {
+  if (session !== ttsSession) return;
+  if (!queue.length) { stopTTS(); return; }
+  const seg = queue.shift();
+  highlightId(seg.dataset.id);
+  const u = new SpeechSynthesisUtterance(seg.innerText.trim());
+  u.lang = lang === 'en' ? 'en-US' : 'es-ES'; u.rate = 0.9;
+  const v = pickVoice(lang); if (v) { u.voice = v; u.lang = v.lang; }
+  u.onend = () => speakNext(queue, lang, session);
+  u.onerror = e => { if (session !== ttsSession) return; if (e.error === 'canceled' || e.error === 'interrupted') return; stopTTS(); };
+  currentUtterance = u;
+  synthTTS.speak(u);
+}
+window.addEventListener('beforeunload', () => { if (synthTTS) synthTTS.cancel(); });
+
+setViewMode('split');
+</script>
+</body>
+</html>
