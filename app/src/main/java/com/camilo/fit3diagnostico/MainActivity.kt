@@ -51,7 +51,7 @@ class MainActivity : Activity() {
             textSize = 24f
         }
         val explanation = TextView(this).apply {
-            text = "Esta prueba abre una conexión GATT independiente, descubre los servicios y características, y busca la característica SAP de notificaciones. Si está disponible, intentará activar sus notificaciones. No enviará órdenes SAP ni comandos de vibración. La prueba podría afectar temporalmente la conexión de Samsung Wearable."
+            text = "Esta prueba abre una conexión GATT, activa las notificaciones SAP y envía el saludo HELLO_MOVIL del protocolo usado por el script de Python. Después escucha los eventos del botón físico durante 30 segundos. No enviará patrones de vibración ni órdenes para iniciar vibraciones. La prueba podría afectar temporalmente la conexión de Samsung Wearable."
             textSize = 18f
             setPadding(0, 24, 0, 24)
         }
@@ -65,7 +65,7 @@ class MainActivity : Activity() {
         }
         resultText = TextView(this).apply {
             textSize = 18f
-            text = "Pulsa Explorar servicios GATT para iniciar la prueba."
+            text = "Pulsa Explorar servicios GATT para iniciar la prueba SAP."
             setPadding(0, 24, 0, 0)
             contentDescription = text
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -188,7 +188,7 @@ class MainActivity : Activity() {
                     }
 
                     var notifyCharacteristic: BluetoothGattCharacteristic? = null
-                    var writeFound = false
+                    var writeCharacteristic: BluetoothGattCharacteristic? = null
                     val services = g.services
                     appendLog("Servicios encontrados: ${services.size}.")
                     for (service in services) {
@@ -203,16 +203,17 @@ class MainActivity : Activity() {
                             if (properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) labels.add("indicaciones")
                             appendLog("  Característica: ${characteristic.uuid}. Propiedades: ${if (labels.isEmpty()) "sin propiedades reconocidas" else labels.joinToString(", ")}.")
                             if (characteristic.uuid == sapNotifyUuid) notifyCharacteristic = characteristic
-                            if (characteristic.uuid == sapWriteUuid) writeFound = true
+                            if (characteristic.uuid == sapWriteUuid) writeCharacteristic = characteristic
                         }
                     }
-                    appendLog("Característica SAP de escritura conocida: ${if (writeFound) "encontrada" else "no encontrada"}.")
+                    appendLog("Característica SAP de escritura conocida: ${if (writeCharacteristic != null) "encontrada" else "no encontrada"}.")
                     val target = notifyCharacteristic
-                    if (target == null) {
-                        closeWithResult("Exploración terminada. No apareció la característica SAP de notificaciones que conocemos. No se envió ningún comando.")
+                    val writer = writeCharacteristic
+                    if (target == null || writer == null) {
+                        closeWithResult("Exploración terminada. No se encontraron las dos características SAP necesarias. No se envió ningún comando.")
                     } else {
-                        appendLog("Característica SAP de notificaciones: encontrada.")
-                        subscribeToNotifications(g, target)
+                        appendLog("Características SAP de notificación y escritura: encontradas.")
+                        subscribeToNotifications(g, target, writer)
                     }
                 }
 
@@ -221,17 +222,7 @@ class MainActivity : Activity() {
                     if (status == BluetoothGatt.GATT_SUCCESS) {
                         notificationEnabled = true
                         appendLog("Suscripción a notificaciones SAP: activada correctamente.")
-                        showResult("Suscripción activada. Escuchando durante 30 segundos. Pulsa una sola vez el botón físico de la Galaxy Fit3 ahora. No se enviarán comandos ni vibraciones desde el teléfono.")
-                        handler.postDelayed({
-                            if (!finished) {
-                                val summary = if (notificationCount == 0) {
-                                    "Ventana de escucha terminada. No se recibieron notificaciones SAP durante estos 30 segundos."
-                                } else {
-                                    "Ventana de escucha terminada. Notificaciones SAP recibidas: $notificationCount."
-                                }
-                                closeWithResult(summary + "\nNo se enviaron comandos ni órdenes de vibración.")
-                            }
-                        }, 30000)
+                        sendHelloMovil(g, writer)
                     } else {
                         closeWithResult("Se encontró SAP, pero Android no pudo activar las notificaciones. Código: $status.")
                     }
@@ -269,8 +260,39 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun sendHelloMovil(connection: BluetoothGatt, writer: BluetoothGattCharacteristic) {
+        // Saludo SAP idéntico al que inicia la sesión en el script Python.
+        // Se transmite como bytes sin encapsular en mensaje() y sin respuesta.
+        val helloHex = "68 15 04 01 00 FF 03 53 41 50 5F 42 44 33 46 30 33 32 36 39 41 41 45 45 42 44 35 39 42 30 41 39 36 34 41 38 32 43 38 34 33 34 46 01 01 F4 00 00 03 D4 53 4D 2D 41 33 37 36 42 00 00 00 00 00 00 00 00 73 61 6D 73 75 6E 67 00 00 00 00 00 00 00 00 73 61 6D 73 75 6E 67 00 00 00 00 00 00 00 00 FF FF FF FF FF FF 02"
+        val hello = helloHex.split(" ").map { it.toInt(16).toByte() }.toByteArray()
+        writer.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        val accepted = if (Build.VERSION.SDK_INT >= 33) {
+            connection.writeCharacteristic(writer, hello, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+        } else {
+            writer.value = hello
+            connection.writeCharacteristic(writer)
+        }
+        if (!accepted) {
+            closeWithResult("Las notificaciones se activaron, pero Android rechazó el envío de HELLO_MOVIL. No se inició la escucha.")
+            return
+        }
+        appendLog("Saludo SAP HELLO_MOVIL enviado (" + hello.size + " bytes, escritura sin respuesta).")
+        showResult("Saludo SAP enviado. Escuchando eventos durante 30 segundos. Pulsa una sola vez el botón físico de la Galaxy Fit3 ahora. No se enviarán órdenes de vibración.")
+        handler.postDelayed({
+            if (!finished) {
+                val summary = if (notificationCount == 0) {
+                    "Ventana de escucha terminada. No se recibieron notificaciones SAP durante estos 30 segundos, incluso después de enviar HELLO_MOVIL."
+                } else {
+                    "Ventana de escucha terminada. Notificaciones SAP recibidas: $notificationCount."
+                }
+                closeWithResult(summary + "\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
+            }
+        }, 30000)
+    }
+
     @Suppress("MissingPermission")
-    private fun subscribeToNotifications(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+    private fun subscribeToNotifications(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic, writer: BluetoothGattCharacteristic) {
         val props = characteristic.properties
         val enableValue = when {
             props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
