@@ -40,7 +40,6 @@ class MainActivity : Activity() {
     private var toggle = 0x40
     private var lastButtonAt = 0L
     private var lastAutoKey = ""
-    private var lastAutoAt = 0L
     private val notifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
     private val writeUuid = UUID.fromString("63e30bad-4206-4596-839f-e47cbf7a4b5d")
     private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -403,7 +402,6 @@ class MainActivity : Activity() {
         if (!connected) return
         autoEnabled = !autoEnabled
         if (autoEnabled) {
-            lastAutoAt = SystemClock.elapsedRealtime()
             lastAutoKey = currentQuarterKey()
             announce("Anuncios automáticos cada quince minutos activados.")
         } else {
@@ -414,7 +412,7 @@ class MainActivity : Activity() {
 
     private fun currentQuarterKey(): String {
         val c = Calendar.getInstance()
-        return "\${c.get(Calendar.YEAR)}-\${c.get(Calendar.DAY_OF_YEAR)}-\${c.get(Calendar.HOUR_OF_DAY)}-\${c.get(Calendar.MINUTE)}"
+        return "${c.get(Calendar.YEAR)}-${c.get(Calendar.DAY_OF_YEAR)}-${c.get(Calendar.HOUR_OF_DAY)}-${c.get(Calendar.MINUTE)}"
     }
 
     private val autoCheckRunnable = object : Runnable {
@@ -423,10 +421,8 @@ class MainActivity : Activity() {
                 val c = Calendar.getInstance()
                 val minute = c.get(Calendar.MINUTE)
                 val key = currentQuarterKey()
-                val elapsed = SystemClock.elapsedRealtime() - lastAutoAt
-                if (minute in listOf(0, 15, 30, 45) && key != lastAutoKey && elapsed >= 300000L) {
+                if (minute in listOf(0, 15, 30, 45) && key != lastAutoKey) {
                     lastAutoKey = key
-                    lastAutoAt = SystemClock.elapsedRealtime()
                     startHourAnnouncement()
                 }
             }
@@ -487,7 +483,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(autoCheckRunnable)
+        // No cancelar la comprobación automática: el servicio en primer plano mantiene vivo el proceso
+        // y este Runnable debe seguir comprobando los cuartos de hora aunque la Activity no esté visible.
         // No cerrar GATT al ocultarse o destruirse la Activity: el servicio en primer plano mantiene el proceso.
         // La desconexión explícita del usuario sí cierra GATT y detiene el servicio.
         super.onDestroy()
