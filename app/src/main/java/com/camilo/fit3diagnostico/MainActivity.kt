@@ -88,7 +88,7 @@ class MainActivity : Activity() {
             setPadding(0, 24, 0, 0)
             contentDescription = text
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         layout.addView(heading)
         layout.addView(explanation)
