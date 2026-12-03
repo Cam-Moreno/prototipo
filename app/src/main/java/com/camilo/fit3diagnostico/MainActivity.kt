@@ -5,8 +5,9 @@ import android.app.Activity
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import android.os.Build
@@ -14,10 +15,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.UUID
 
 class MainActivity : Activity() {
     private lateinit var resultText: TextView
@@ -27,7 +30,12 @@ class MainActivity : Activity() {
     private var gatt: BluetoothGatt? = null
     private var testInProgress = false
     private var finished = false
-    private var connectionWasEstablished = false
+    private var notificationEnabled = false
+    private val logLines = mutableListOf<String>()
+
+    private val sapNotifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
+    private val sapWriteUuid = UUID.fromString("63e30bad-4206-4596-839f-e47cbf7a4b5d")
+    private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,9 +44,12 @@ class MainActivity : Activity() {
             gravity = Gravity.TOP
             setPadding(32, 40, 32, 32)
         }
-        val heading = TextView(this).apply { text = "Diagnóstico Galaxy Fit3"; textSize = 24f }
+        val heading = TextView(this).apply {
+            text = "Diagnóstico Galaxy Fit3"
+            textSize = 24f
+        }
         val explanation = TextView(this).apply {
-            text = "Esta versión puede intentar abrir una conexión GATT propia con la Fit3. No descubre servicios ni envía comandos SAP o de vibración. Si conecta, se desconecta inmediatamente. La prueba podría interrumpir brevemente Samsung Health."
+            text = "Esta prueba abre una conexión GATT independiente, descubre los servicios y características, y busca la característica SAP de notificaciones. Si está disponible, intentará activar sus notificaciones. No enviará órdenes SAP ni comandos de vibración. La prueba podría afectar temporalmente la conexión de Samsung Wearable."
             textSize = 18f
             setPadding(0, 24, 0, 24)
         }
@@ -47,15 +58,15 @@ class MainActivity : Activity() {
             setOnClickListener { checkPermissionAndRead() }
         }
         testButton = Button(this).apply {
-            text = "Probar conexión GATT"
+            text = "Explorar servicios GATT"
             setOnClickListener { checkPermissionAndTest() }
         }
         resultText = TextView(this).apply {
             textSize = 18f
-            text = "Puedes comprobar conexiones o probar la conexión GATT."
+            text = "Pulsa Explorar servicios GATT para iniciar la prueba."
             setPadding(0, 24, 0, 0)
             contentDescription = text
-            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
         layout.addView(heading)
         layout.addView(explanation)
@@ -65,10 +76,9 @@ class MainActivity : Activity() {
         setContentView(layout)
     }
 
-    private fun hasBluetoothPermission(): Boolean {
-        return Build.VERSION.SDK_INT < 31 ||
+    private fun hasBluetoothPermission(): Boolean =
+        Build.VERSION.SDK_INT < 31 ||
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    }
 
     private fun checkPermissionAndRead() {
         if (!hasBluetoothPermission()) {
@@ -80,23 +90,23 @@ class MainActivity : Activity() {
 
     private fun checkPermissionAndTest() {
         if (testInProgress) {
-            showResult("La prueba ya está en curso. Espera a que termine.")
+            showResult("La exploración ya está en curso. Espera a que termine.")
             return
         }
         if (!hasBluetoothPermission()) {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), requestCode + 1)
             return
         }
-        testGattConnection()
+        exploreGatt()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             if (requestCode == this.requestCode) readConnections()
-            if (requestCode == this.requestCode + 1) testGattConnection()
+            if (requestCode == this.requestCode + 1) exploreGatt()
         } else if (requestCode == this.requestCode || requestCode == this.requestCode + 1) {
-            showResult("Permiso Bluetooth no concedido. No se realizó la consulta ni la prueba.")
+            showResult("Permiso Bluetooth no concedido. No se realizó la consulta ni la exploración.")
         }
     }
 
@@ -116,22 +126,22 @@ class MainActivity : Activity() {
             }
             val lines = devices.mapIndexed { index, device ->
                 val name = try { device.name ?: "Nombre no disponible" } catch (_: SecurityException) { "Nombre no disponible" }
-                (index + 1).toString() + ". " + name
+                "${index + 1}. $name"
             }
             showResult("Dispositivos conectados que Android informa en GATT:\n" + lines.joinToString("\n"))
         } catch (_: SecurityException) {
             showResult("Android no concedió acceso a la información Bluetooth.")
         } catch (e: Exception) {
-            showResult("No se pudo consultar Bluetooth: " + e.javaClass.simpleName + ".")
+            showResult("No se pudo consultar Bluetooth: ${e.javaClass.simpleName}.")
         }
     }
 
     @Suppress("MissingPermission")
-    private fun testGattConnection() {
+    private fun exploreGatt() {
         val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
         val adapter = manager.adapter
         if (adapter == null || !adapter.isEnabled) {
-            showResult("Bluetooth está apagado. No se inició la prueba.")
+            showResult("Bluetooth está apagado. No se inició la exploración.")
             return
         }
         val device = try {
@@ -142,70 +152,182 @@ class MainActivity : Activity() {
             null
         }
         if (device == null) {
-            showResult("No encuentro Galaxy Fit3 en la lista GATT actual. No se inició la conexión.")
+            showResult("No encuentro Galaxy Fit3 en la lista GATT actual. No se inició la exploración.")
             return
         }
 
         testInProgress = true
         finished = false
-        connectionWasEstablished = false
+        notificationEnabled = false
+        logLines.clear()
         testButton.isEnabled = false
-        showResult("Intentando abrir una conexión GATT independiente con Galaxy Fit3. No se enviarán comandos.")
+        showResult("Abriendo conexión GATT independiente. Después se consultarán los servicios. No se enviarán comandos de vibración.")
         try {
             gatt = device.connectGatt(this, false, object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-                    runOnUiThread {
-                        if (finished) return@runOnUiThread
-                        if (finished) return@runOnUiThread
-                        if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                            connectionWasEstablished = true
-                            handler.removeCallbacks(timeoutRunnable)
-                            showResult("Conexión GATT independiente establecida. Desconectando ahora, sin enviar comandos.")
-                            try { g.disconnect() } catch (_: Exception) { finishGatt(g) }
-                        } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                            val message = if (connectionWasEstablished) {
-                                "La conexión GATT independiente se estableció y después se cerró correctamente."
-                            } else {
-                                "No se pudo establecer la conexión GATT. Código de estado Bluetooth: " + status + "."
-                            }
-                            finishGatt(g)
-                            showResult(message + " Comprueba si Samsung Health continúa sincronizando.")
+                    if (finished) return
+                    if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                        appendLog("Conexión GATT independiente: establecida.")
+                        val started = try { g.discoverServices() } catch (_: SecurityException) { false }
+                        if (!started) closeWithResult("La conexión se abrió, pero Android no pudo iniciar el descubrimiento de servicios.")
+                        else showLog("Conexión establecida. Descubriendo servicios GATT…")
+                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                        val detail = if (logLines.isEmpty()) "La conexión se cerró antes de obtener resultados." else "La conexión se cerró."
+                        finishGatt(g, detail + "\nComprueba si Samsung Wearable continúa conectado y sincronizando.")
+                    }
+                }
+
+                override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                    if (finished) return
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        closeWithResult("Android no pudo descubrir los servicios. Código: $status.")
+                        return
+                    }
+
+                    var notifyCharacteristic: BluetoothGattCharacteristic? = null
+                    var writeFound = false
+                    val services = g.services
+                    appendLog("Servicios encontrados: ${services.size}.")
+                    for (service in services) {
+                        appendLog("Servicio: ${service.uuid}")
+                        for (characteristic in service.characteristics) {
+                            val properties = characteristic.properties
+                            val labels = mutableListOf<String>()
+                            if (properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) labels.add("lectura")
+                            if (properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) labels.add("escritura")
+                            if (properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) labels.add("escritura sin respuesta")
+                            if (properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) labels.add("notificaciones")
+                            if (properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) labels.add("indicaciones")
+                            appendLog("  Característica: ${characteristic.uuid}. Propiedades: ${if (labels.isEmpty()) "sin propiedades reconocidas" else labels.joinToString(", ")}.")
+                            if (characteristic.uuid == sapNotifyUuid) notifyCharacteristic = characteristic
+                            if (characteristic.uuid == sapWriteUuid) writeFound = true
                         }
                     }
+                    appendLog("Característica SAP de escritura conocida: ${if (writeFound) "encontrada" else "no encontrada"}.")
+                    val target = notifyCharacteristic
+                    if (target == null) {
+                        closeWithResult("Exploración terminada. No apareció la característica SAP de notificaciones que conocemos. No se envió ningún comando.")
+                    } else {
+                        appendLog("Característica SAP de notificaciones: encontrada.")
+                        subscribeToNotifications(g, target)
+                    }
+                }
+
+                override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+                    if (finished || descriptor.uuid != cccdUuid) return
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        notificationEnabled = true
+                        appendLog("Suscripción a notificaciones SAP: activada correctamente.")
+                        showLog("Suscripción activada. Escuchando notificaciones durante unos segundos; no se enviarán comandos.")
+                        handler.postDelayed({ if (!finished) closeWithResult("Prueba terminada. Suscripción a notificaciones: activada. No se recibió ningún comando de vibración porque la aplicación no envió ninguno.") }, 5000)
+                    } else {
+                        closeWithResult("Se encontró SAP, pero Android no pudo activar las notificaciones. Código: $status.")
+                    }
+                }
+
+                override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+                    if (finished) return
+                    val bytes = if (Build.VERSION.SDK_INT >= 33) characteristic.value else characteristic.value
+                    val hex = bytes?.joinToString(" ") { "%02X".format(it) } ?: "sin datos"
+                    appendLog("Notificación recibida en ${characteristic.uuid}: $hex")
+                    showLog("Se recibió una notificación SAP. No se ha enviado ninguna orden.")
+                }
+
+                override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+                    if (finished) return
+                    val hex = value.joinToString(" ") { "%02X".format(it) }
+                    appendLog("Notificación recibida en ${characteristic.uuid}: $hex")
+                    showLog("Se recibió una notificación SAP. No se ha enviado ninguna orden.")
                 }
             }, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
                 finishTest()
-                showResult("Android no pudo iniciar el intento de conexión GATT.")
+                showResult("Android no pudo iniciar la conexión GATT.")
                 return
             }
-            handler.postDelayed(timeoutRunnable, 12000)
+            handler.postDelayed(timeoutRunnable, 25000)
         } catch (e: SecurityException) {
             finishTest()
             showResult("Android denegó el permiso para iniciar la conexión Bluetooth.")
         } catch (e: Exception) {
             finishTest()
-            showResult("Falló el intento de conexión: " + e.javaClass.simpleName + ".")
-        }
-    }
-
-    private val timeoutRunnable = Runnable {
-        val current = gatt
-        if (!finished && current != null) {
-            showResult("La conexión no respondió en 12 segundos. Cerrando el intento. Esto no confirma que la Fit3 rechace dos clientes.")
-            finishGatt(current)
-        } else {
-            finishTest()
+            showResult("Falló la exploración GATT: ${e.javaClass.simpleName}.")
         }
     }
 
     @Suppress("MissingPermission")
-    private fun finishGatt(current: BluetoothGatt) {
+    private fun subscribeToNotifications(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        val props = characteristic.properties
+        val enableValue = when {
+            props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            props and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 -> BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            else -> {
+                closeWithResult("La característica SAP existe, pero no anuncia soporte para notificaciones ni indicaciones.")
+                return
+            }
+        }
+        val descriptor = characteristic.getDescriptor(cccdUuid)
+        if (descriptor == null) {
+            closeWithResult("La característica SAP existe, pero no contiene el descriptor estándar para activar notificaciones.")
+            return
+        }
+        val localEnabled = connection.setCharacteristicNotification(characteristic, true)
+        if (!localEnabled) {
+            closeWithResult("Android no pudo activar localmente la recepción de notificaciones.")
+            return
+        }
+        val result = if (Build.VERSION.SDK_INT >= 33) {
+            connection.writeDescriptor(descriptor, enableValue)
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                descriptor.value = enableValue
+                connection.writeDescriptor(descriptor)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33 && result != BluetoothStatusCodes.SUCCESS) {
+            closeWithResult("Android rechazó la configuración de notificaciones. Código: $result.")
+        } else if (Build.VERSION.SDK_INT < 33 && !result) {
+            closeWithResult("Android no pudo enviar la configuración de notificaciones.")
+        } else {
+            appendLog("Solicitud de suscripción enviada al dispositivo.")
+        }
+    }
+
+    private val timeoutRunnable = Runnable {
+        if (!finished) closeWithResult("Se agotó el tiempo de espera. La exploración se cerrará sin enviar comandos.")
+    }
+
+    private fun appendLog(line: String) {
+        logLines.add(line)
+    }
+
+    private fun showLog(intro: String) {
+        showResult(intro + "\n\n" + logLines.joinToString("\n"))
+    }
+
+    private fun closeWithResult(message: String) {
+        val current = gatt
+        if (current != null) finishGatt(current, message) else {
+            finishTest()
+            showResult(message)
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun finishGatt(current: BluetoothGatt, message: String) {
+        if (finished) return
         finished = true
+        handler.removeCallbacks(timeoutRunnable)
+        try { current.setCharacteristicNotification(
+            current.services.flatMap { it.characteristics }.firstOrNull { it.uuid == sapNotifyUuid } ?: return,
+            false
+        ) } catch (_: Exception) {}
         try { current.disconnect() } catch (_: Exception) {}
         try { current.close() } catch (_: Exception) {}
         if (gatt === current) gatt = null
         finishTest()
+        showLog(message)
     }
 
     private fun finishTest() {
@@ -215,9 +337,11 @@ class MainActivity : Activity() {
     }
 
     private fun showResult(message: String) {
-        resultText.text = message
-        resultText.contentDescription = message
-        resultText.announceForAccessibility(message)
+        runOnUiThread {
+            resultText.text = message
+            resultText.contentDescription = message
+            resultText.announceForAccessibility(message)
+        }
     }
 
     override fun onDestroy() {
