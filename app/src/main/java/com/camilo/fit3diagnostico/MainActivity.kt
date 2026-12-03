@@ -235,7 +235,7 @@ class MainActivity : Activity() {
                     connected = true
                     updateButtons()
                     announce("Galaxy Fit3 conectada. Pulsa el botón físico para escuchar la hora.")
-                }
+                }, 500)
             }
         }, 300)
     }
