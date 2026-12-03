@@ -55,7 +55,7 @@ class MainActivity : Activity() {
             textSize = 24f
         }
         val explanation = TextView(this).apply {
-            text = "Esta prueba abre una conexión GATT, activa las notificaciones SAP y envía el saludo HELLO_MOVIL del protocolo usado por el script de Python. Después escucha los eventos del botón físico durante 30 segundos. No enviará patrones de vibración ni órdenes para iniciar vibraciones. La prueba podría afectar temporalmente la conexión de Samsung Wearable."
+            text = "PRUEBA DE CONEXIÓN EXCLUSIVA. Antes de pulsar el botón, desconecta temporalmente la Galaxy Fit3 desde Samsung Wearable y cierra Samsung Wearable. La aplicación no puede cerrar la conexión GATT que pertenece a otra aplicación. Después pulsa Iniciar conexión exclusiva. Se conectará directamente al dispositivo emparejado, sin reutilizar la lista de conexiones GATT activas. Enviará HELLO_MOVIL y escuchará el botón físico durante 30 segundos. No enviará órdenes para iniciar vibraciones."
             textSize = 18f
             setPadding(0, 24, 0, 24)
         }
@@ -64,12 +64,12 @@ class MainActivity : Activity() {
             setOnClickListener { checkPermissionAndRead() }
         }
         testButton = Button(this).apply {
-            text = "Explorar servicios GATT"
+            text = "Iniciar conexión exclusiva"
             setOnClickListener { checkPermissionAndTest() }
         }
         resultText = TextView(this).apply {
             textSize = 18f
-            text = "Pulsa Explorar servicios GATT para iniciar la prueba SAP."
+            text = "Primero desconecta temporalmente la Fit3 de Samsung Wearable. Después inicia la conexión exclusiva."
             setPadding(0, 24, 0, 0)
             contentDescription = text
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -150,15 +150,18 @@ class MainActivity : Activity() {
             showResult("Bluetooth está apagado. No se inició la exploración.")
             return
         }
+        // No reutilizar getConnectedDevices(GATT): esa lista representa conexiones
+        // existentes de otras aplicaciones (por ejemplo Samsung Wearable).
+        // Tomar el dispositivo emparejado y abrir nuestra propia conexión directa.
         val device = try {
-            manager.getConnectedDevices(BluetoothProfile.GATT).firstOrNull {
+            adapter.bondedDevices.firstOrNull {
                 (try { it.name } catch (_: SecurityException) { null })?.contains("Galaxy Fit3", ignoreCase = true) == true
             }
         } catch (_: Exception) {
             null
         }
         if (device == null) {
-            showResult("No encuentro Galaxy Fit3 en la lista GATT actual. No se inició la exploración.")
+            showResult("No encuentro una Galaxy Fit3 emparejada con este teléfono. Comprueba el emparejamiento Bluetooth y vuelve a intentarlo.")
             return
         }
 
@@ -172,13 +175,13 @@ class MainActivity : Activity() {
         pendingSapWriter = null
         logLines.clear()
         testButton.isEnabled = false
-        showResult("Abriendo conexión GATT independiente. Después se consultarán los servicios. No se enviarán comandos de vibración.")
+        showResult("Abriendo conexión GATT directa con el dispositivo emparejado. La aplicación no reutiliza la conexión de Samsung Wearable. Si Samsung Wearable sigue conectado, desconéctalo y vuelve a intentarlo.")
         try {
             gatt = device.connectGatt(this, false, object : BluetoothGattCallback() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                     if (finished) return
                     if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                        appendLog("Conexión GATT independiente: establecida.")
+                        appendLog("Conexión GATT directa desde el dispositivo emparejado: establecida.")
                         val started = try { g.discoverServices() } catch (_: SecurityException) { false }
                         if (!started) closeWithResult("La conexión se abrió, pero Android no pudo iniciar el descubrimiento de servicios.")
                         else showLog("Conexión establecida. Descubriendo servicios GATT…")
