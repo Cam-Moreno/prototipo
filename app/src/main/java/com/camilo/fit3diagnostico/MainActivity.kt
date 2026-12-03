@@ -469,12 +469,23 @@ class MainActivity : Activity() {
             } catch (_: Exception) {}
         }
         updateButtons()
+        stopBackgroundService()
         announce(message)
+    }
+
+    private fun startBackgroundService() {
+        val intent = android.content.Intent(this, BackgroundKeepAliveService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun stopBackgroundService() {
+        try { stopService(android.content.Intent(this, BackgroundKeepAliveService::class.java)) } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(autoCheckRunnable)
-        disconnect("Aplicación cerrada; conexión finalizada.")
+        // No cerrar GATT al ocultarse o destruirse la Activity: el servicio en primer plano mantiene el proceso.
+        // La desconexión explícita del usuario sí cierra GATT y detiene el servicio.
         super.onDestroy()
     }
 
