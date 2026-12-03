@@ -24,9 +24,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.UUID
 import java.util.Calendar
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var statusText: TextView
+    private lateinit var diagnosticText: TextView
     private lateinit var connectButton: Button
     private lateinit var hourButton: Button
     private lateinit var autoButton: Button
@@ -40,6 +42,9 @@ class MainActivity : Activity() {
     private var toggle = 0x40
     private var lastButtonAt = 0L
     private var lastAutoKey = ""
+    private var autoCheckCount = 0L
+    private var lastAutoCheck = "Todavía no se ha realizado ninguna comprobación."
+    private var lastAutoEvent = "Sin eventos automáticos registrados."
     private val notifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
     private val writeUuid = UUID.fromString("63e30bad-4206-4596-839f-e47cbf7a4b5d")
     private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -48,6 +53,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        autoEnabled = getSharedPreferences("fit3_preferences", MODE_PRIVATE).getBoolean("auto_enabled", false)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
@@ -96,7 +102,15 @@ class MainActivity : Activity() {
         layout.addView(autoButton, fullWidth())
         layout.addView(disconnectButton, fullWidth())
         layout.addView(statusText)
+        diagnosticText = TextView(this).apply {
+            textSize = 16f
+            setPadding(0, 24, 0, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            text = "Diagnóstico de anuncios automáticos. Aún sin comprobaciones."
+        }
+        layout.addView(diagnosticText)
         setContentView(layout)
+        refreshDiagnostic()
         handler.post(autoCheckRunnable)
     }
 
@@ -359,6 +373,8 @@ class MainActivity : Activity() {
                     handler.postDelayed({
                         busy = false
                         updateButtons()
+                        lastAutoEvent = "El patrón de vibración terminó correctamente a las ${clockTime()}."
+                        refreshDiagnostic()
                         setStatus("Hora anunciada. Puedes pulsar de nuevo el botón físico.")
                     }, 500)
                 }
@@ -384,6 +400,8 @@ class MainActivity : Activity() {
             }
             val pulse = pattern[index]
             if (!sendStart()) {
+                lastAutoEvent = "Falló el envío del comando de inicio de vibración a las ${clockTime()}."
+                refreshDiagnostic()
                 sendStop()
                 busy = false
                 updateButtons()
@@ -401,10 +419,13 @@ class MainActivity : Activity() {
     private fun toggleAutomaticAnnouncements() {
         if (!connected) return
         autoEnabled = !autoEnabled
+        getSharedPreferences("fit3_preferences", MODE_PRIVATE).edit().putBoolean("auto_enabled", autoEnabled).apply()
         if (autoEnabled) {
             lastAutoKey = currentQuarterKey()
+            lastAutoEvent = "Activación confirmada a las ${clockTime()}. Se espera el próximo cuarto de hora."
             announce("Anuncios automáticos cada quince minutos activados.")
         } else {
+            lastAutoEvent = "Anuncios automáticos desactivados a las ${clockTime()}."
             announce("Anuncios automáticos desactivados.")
         }
         updateButtons()
@@ -415,17 +436,46 @@ class MainActivity : Activity() {
         return "${c.get(Calendar.YEAR)}-${c.get(Calendar.DAY_OF_YEAR)}-${c.get(Calendar.HOUR_OF_DAY)}-${c.get(Calendar.MINUTE)}"
     }
 
+    private fun clockTime(): String =
+        java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date())
+
+    private fun refreshDiagnostic() {
+        if (!::diagnosticText.isInitialized) return
+        val state = when {
+            !autoEnabled -> "desactivado"
+            !connected -> "activado, pero sin conexión GATT"
+            busy -> "activado; hay una vibración en curso"
+            else -> "activado y esperando el próximo cuarto de hora"
+        }
+        val message = "Diagnóstico de anuncios automáticos. Estado: $state. " +
+            "Comprobaciones realizadas: $autoCheckCount. " +
+            "Última comprobación: $lastAutoCheck. " +
+            "Último evento: $lastAutoEvent"
+        runOnUiThread { diagnosticText.text = message }
+    }
+
     private val autoCheckRunnable = object : Runnable {
         override fun run() {
-            if (autoEnabled && connected && !busy) {
-                val c = Calendar.getInstance()
-                val minute = c.get(Calendar.MINUTE)
+            autoCheckCount++
+            val c = Calendar.getInstance()
+            val minute = c.get(Calendar.MINUTE)
+            lastAutoCheck = "a las ${clockTime()}; minuto actual: $minute."
+            if (!autoEnabled) {
+                // El temporizador sigue comprobando, pero la función está apagada.
+            } else if (!connected || !notificationsReady) {
+                lastAutoEvent = "No se intentó vibrar: la conexión GATT o las notificaciones SAP no están listas."
+            } else if (busy) {
+                lastAutoEvent = "Se omitió la comprobación porque ya había una vibración en curso."
+            } else if (minute in listOf(0, 15, 30, 45)) {
                 val key = currentQuarterKey()
-                if (minute in listOf(0, 15, 30, 45) && key != lastAutoKey) {
+                if (key != lastAutoKey) {
                     lastAutoKey = key
+                    lastAutoEvent = "Cuarto de hora detectado a las ${clockTime()}; se inicia el anuncio."
+                    refreshDiagnostic()
                     startHourAnnouncement()
                 }
             }
+            refreshDiagnostic()
             handler.postDelayed(this, 5000)
         }
     }
@@ -437,6 +487,11 @@ class MainActivity : Activity() {
             autoButton.isEnabled = connected
             autoButton.text = if (autoEnabled) "Desactivar anuncios cada 15 minutos" else "Activar anuncios cada 15 minutos"
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshDiagnostic()
     }
 
     private fun setStatus(message: String) {
@@ -454,6 +509,7 @@ class MainActivity : Activity() {
     @Suppress("MissingPermission")
     private fun disconnect(message: String) {
         autoEnabled = false
+        getSharedPreferences("fit3_preferences", MODE_PRIVATE).edit().putBoolean("auto_enabled", false).apply()
         connected = false
         notificationsReady = false
         busy = false
