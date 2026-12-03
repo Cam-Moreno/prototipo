@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private var testInProgress = false
     private var finished = false
     private var notificationEnabled = false
+    private var notificationCount = 0
     private val logLines = mutableListOf<String>()
 
     private val sapNotifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
@@ -160,6 +161,7 @@ class MainActivity : Activity() {
         testInProgress = true
         finished = false
         notificationEnabled = false
+        notificationCount = 0
         logLines.clear()
         testButton.isEnabled = false
         showResult("Abriendo conexión GATT independiente. Después se consultarán los servicios. No se enviarán comandos de vibración.")
@@ -219,8 +221,17 @@ class MainActivity : Activity() {
                     if (status == BluetoothGatt.GATT_SUCCESS) {
                         notificationEnabled = true
                         appendLog("Suscripción a notificaciones SAP: activada correctamente.")
-                        showLog("Suscripción activada. Escuchando notificaciones durante unos segundos; no se enviarán comandos.")
-                        handler.postDelayed({ if (!finished) closeWithResult("Prueba terminada. Suscripción a notificaciones: activada. No se recibió ningún comando de vibración porque la aplicación no envió ninguno.") }, 5000)
+                        showResult("Suscripción activada. Escuchando durante 30 segundos. Pulsa una sola vez el botón físico de la Galaxy Fit3 ahora. No se enviarán comandos ni vibraciones desde el teléfono.")
+                        handler.postDelayed({
+                            if (!finished) {
+                                val summary = if (notificationCount == 0) {
+                                    "Ventana de escucha terminada. No se recibieron notificaciones SAP durante estos 30 segundos."
+                                } else {
+                                    "Ventana de escucha terminada. Notificaciones SAP recibidas: $notificationCount."
+                                }
+                                closeWithResult(summary + "\nNo se enviaron comandos ni órdenes de vibración.")
+                            }
+                        }, 30000)
                     } else {
                         closeWithResult("Se encontró SAP, pero Android no pudo activar las notificaciones. Código: $status.")
                     }
@@ -230,15 +241,17 @@ class MainActivity : Activity() {
                     if (finished) return
                     val bytes = if (Build.VERSION.SDK_INT >= 33) characteristic.value else characteristic.value
                     val hex = bytes?.joinToString(" ") { "%02X".format(it) } ?: "sin datos"
-                    appendLog("Notificación recibida en ${characteristic.uuid}: $hex")
-                    showLog("Se recibió una notificación SAP. No se ha enviado ninguna orden.")
+                    notificationCount++
+                    appendLog("Notificación SAP recibida en ${characteristic.uuid}: $hex")
+                    showLog("Notificación SAP recibida. Total durante la prueba: $notificationCount. La escucha continúa.")
                 }
 
                 override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
                     if (finished) return
                     val hex = value.joinToString(" ") { "%02X".format(it) }
-                    appendLog("Notificación recibida en ${characteristic.uuid}: $hex")
-                    showLog("Se recibió una notificación SAP. No se ha enviado ninguna orden.")
+                    notificationCount++
+                    appendLog("Notificación SAP recibida en ${characteristic.uuid}: $hex")
+                    showLog("Notificación SAP recibida. Total durante la prueba: $notificationCount. La escucha continúa.")
                 }
             }, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
@@ -246,7 +259,7 @@ class MainActivity : Activity() {
                 showResult("Android no pudo iniciar la conexión GATT.")
                 return
             }
-            handler.postDelayed(timeoutRunnable, 25000)
+            handler.postDelayed(timeoutRunnable, 45000)
         } catch (e: SecurityException) {
             finishTest()
             showResult("Android denegó el permiso para iniciar la conexión Bluetooth.")
