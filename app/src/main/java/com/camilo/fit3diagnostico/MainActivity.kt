@@ -162,7 +162,8 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) {
             connectButton.isEnabled = true
-            announce("Error al conectar: \${e.javaClass.simpleName}.")
+            stopBackgroundService()
+            announce("Error al conectar: ${e.javaClass.simpleName}.")
         }
     }
 
