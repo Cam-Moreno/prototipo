@@ -281,17 +281,49 @@ class MainActivity : Activity() {
             return
         }
         appendLog("Saludo SAP HELLO_MOVIL enviado (" + hello.size + " bytes, escritura sin respuesta).")
-        showResult("Saludo SAP enviado. Escuchando eventos durante 30 segundos. Pulsa una sola vez el botón físico de la Galaxy Fit3 ahora. No se enviarán órdenes de vibración.")
+        showResult("Saludo SAP enviado. Esperando 300 milisegundos para enviar la orden de parada SAP, igual que el script Python. No se iniciarán vibraciones.")
         handler.postDelayed({
-            if (!finished) {
-                val summary = if (notificationCount == 0) {
-                    "Ventana de escucha terminada. No se recibieron notificaciones SAP durante estos 30 segundos, incluso después de enviar HELLO_MOVIL."
-                } else {
-                    "Ventana de escucha terminada. Notificaciones SAP recibidas: $notificationCount."
+            if (finished) return@postDelayed
+            // El script Python envía parar(cliente) 300 ms después del saludo.
+            // Primer contador de una sesión nueva: 0x40.
+            // mensaje(bytes([01, 40, 1F, 1F, 0F])) =
+            // 00 05 03 C0 01 40 1F 1F 0F F2 51 (CRC-16/ARC, big-endian).
+            val stopCommand = byteArrayOf(
+                0x00, 0x05, 0x03, 0xC0.toByte(), 0x01, 0x40,
+                0x1F, 0x1F, 0x0F, 0xF2.toByte(), 0x51
+            )
+            val stopAccepted = if (Build.VERSION.SDK_INT >= 33) {
+                connection.writeCharacteristic(
+                    writer,
+                    stopCommand,
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                ) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    writer.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    writer.value = stopCommand
+                    connection.writeCharacteristic(writer)
                 }
-                closeWithResult(summary + "\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
             }
-        }, 30000)
+            if (!stopAccepted) {
+                closeWithResult("Android aceptó HELLO_MOVIL, pero rechazó la orden SAP de parada que el script Python envía después. No se enviaron órdenes para iniciar vibraciones.")
+                return@postDelayed
+            }
+            appendLog("Orden SAP de parada enviada 300 ms después de HELLO_MOVIL: " +
+                stopCommand.joinToString(" ") { "%02X".format(it) })
+            showResult("Secuencia de inicio SAP completada: HELLO_MOVIL y orden de parada. Pulsa una sola vez el botón físico de la Galaxy Fit3. Escuchando durante 30 segundos. No se iniciarán vibraciones.")
+            handler.postDelayed({
+                if (!finished) {
+                    val summary = if (notificationCount == 0) {
+                        "Ventana de escucha terminada. No se recibieron notificaciones SAP después de HELLO_MOVIL y la orden de parada."
+                    } else {
+                        "Ventana de escucha terminada. Notificaciones SAP recibidas: $notificationCount."
+                    }
+                    closeWithResult(summary + "\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
+                }
+            }, 30000)
+        }, 300)
     }
 
     @Suppress("MissingPermission")
