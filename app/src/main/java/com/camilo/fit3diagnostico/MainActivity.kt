@@ -39,7 +39,7 @@ class MainActivity : Activity() {
             text = "Pulsa Comprobar conexiones para realizar la consulta."
             setPadding(0, 24, 0, 0)
             contentDescription = text
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
         layout.addView(heading)
         layout.addView(explanation)
