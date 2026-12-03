@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private var autoCheckCount = 0L
     private var lastAutoCheck = "Todavía no se ha realizado ninguna comprobación."
     private var lastAutoEvent = "Sin eventos automáticos registrados."
+    private val notificationLog = mutableListOf<String>()
     private val notifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
     private val writeUuid = UUID.fromString("63e30bad-4206-4596-839f-e47cbf7a4b5d")
     private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -285,7 +286,14 @@ class MainActivity : Activity() {
     }
 
     private fun handleNotification(uuid: UUID, data: ByteArray) {
-        if (uuid != notifyUuid || !data.contentEquals(buttonPacket)) return
+        if (uuid != notifyUuid) return
+        val packet = data.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+        synchronized(notificationLog) {
+            notificationLog.add("${clockTime()} (${data.size} bytes): $packet")
+            while (notificationLog.size > 5) notificationLog.removeAt(0)
+        }
+        refreshDiagnostic()
+        if (!data.contentEquals(buttonPacket)) return
         if (!connected || busy) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastButtonAt < 250) return
@@ -450,7 +458,9 @@ class MainActivity : Activity() {
         val message = "Diagnóstico de anuncios automáticos. Estado: $state. " +
             "Comprobaciones realizadas: $autoCheckCount. " +
             "Última comprobación: $lastAutoCheck. " +
-            "Último evento: $lastAutoEvent"
+            "Último evento: $lastAutoEvent. " +
+            "Notificaciones SAP recibidas: ${synchronized(notificationLog) { notificationLog.size }}. " +
+            "Últimos paquetes recibidos: ${synchronized(notificationLog) { notificationLog.joinToString("; ") }}"
         runOnUiThread { diagnosticText.text = message }
     }
 
