@@ -277,21 +277,23 @@ class MainActivity : Activity() {
             closeWithResult("Android no pudo activar localmente la recepción de notificaciones.")
             return
         }
-        val result = if (Build.VERSION.SDK_INT >= 33) {
-            connection.writeDescriptor(descriptor, enableValue)
+        if (Build.VERSION.SDK_INT >= 33) {
+            val writeStatus = connection.writeDescriptor(descriptor, enableValue)
+            if (writeStatus != BluetoothStatusCodes.SUCCESS) {
+                closeWithResult("Android rechazó la configuración de notificaciones. Código: $writeStatus.")
+            } else {
+                appendLog("Solicitud de suscripción enviada al dispositivo.")
+            }
         } else {
             @Suppress("DEPRECATION")
             run {
                 descriptor.value = enableValue
-                connection.writeDescriptor(descriptor)
+                if (!connection.writeDescriptor(descriptor)) {
+                    closeWithResult("Android no pudo enviar la configuración de notificaciones.")
+                } else {
+                    appendLog("Solicitud de suscripción enviada al dispositivo.")
+                }
             }
-        }
-        if (Build.VERSION.SDK_INT >= 33 && result != BluetoothStatusCodes.SUCCESS) {
-            closeWithResult("Android rechazó la configuración de notificaciones. Código: $result.")
-        } else if (Build.VERSION.SDK_INT < 33 && !result) {
-            closeWithResult("Android no pudo enviar la configuración de notificaciones.")
-        } else {
-            appendLog("Solicitud de suscripción enviada al dispositivo.")
         }
     }
 
