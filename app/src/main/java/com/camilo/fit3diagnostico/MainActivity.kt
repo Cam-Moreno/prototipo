@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -22,26 +23,29 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.UUID
+import java.util.Calendar
 
 class MainActivity : Activity() {
-    private lateinit var resultText: TextView
-    private lateinit var testButton: Button
-    private val requestCode = 41
+    private lateinit var statusText: TextView
+    private lateinit var connectButton: Button
+    private lateinit var hourButton: Button
+    private lateinit var autoButton: Button
     private val handler = Handler(Looper.getMainLooper())
     private var gatt: BluetoothGatt? = null
-    private var testInProgress = false
-    private var finished = false
-    private var notificationEnabled = false
-    private var notificationCount = 0
-    private var startupNotificationCount = 0
-    private var buttonNotificationCount = 0
-    private var buttonTestPhase = false
-    private var pendingSapWriter: BluetoothGattCharacteristic? = null
-    private val logLines = mutableListOf<String>()
-
-    private val sapNotifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
-    private val sapWriteUuid = UUID.fromString("63e30bad-4206-4596-839f-e47cbf7a4b5d")
+    private var writer: BluetoothGattCharacteristic? = null
+    private var connected = false
+    private var busy = false
+    private var notificationsReady = false
+    private var autoEnabled = false
+    private var toggle = 0x40
+    private var lastButtonAt = 0L
+    private var lastAutoKey = ""
+    private var lastAutoAt = 0L
+    private val notifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
+    private val writeUuid = UUID.fromString("63e30bad-4206-4596-839f-e47cbf7a4b5d")
     private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    private val buttonPacket = byteArrayOf(0x00,0x07,0xC2.toByte(),0x41,0x00,0x40,0x09,0x09,0x01,0x01,0x02,0xCC.toByte(),0x00)
+    private val hello = hex("6815040100ff035341505f42443346303332363941414545424435394230413936344138324338343334460101f4000003d4534d2d4133373642000000000000000073616d73756e6700000000000000000073616d73756n67000000000000000000ffffffffffff02".replace("73616d73756n67","73616d73756e67"))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,404 +55,417 @@ class MainActivity : Activity() {
             setPadding(32, 40, 32, 32)
         }
         val heading = TextView(this).apply {
-            text = "Diagnóstico Galaxy Fit3"
-            textSize = 24f
+            text = "Galaxy Fit3: hora por vibraciones"
+            textSize = 23f
+            contentDescription = text
         }
         val explanation = TextView(this).apply {
-            text = "PRUEBA DE CONEXIÓN EXCLUSIVA. Antes de pulsar el botón, desconecta temporalmente la Galaxy Fit3 desde Samsung Wearable y cierra Samsung Wearable. La aplicación no puede cerrar la conexión GATT que pertenece a otra aplicación. Después pulsa Iniciar conexión exclusiva. Se conectará directamente al dispositivo emparejado, sin reutilizar la lista de conexiones GATT activas. Enviará HELLO_MOVIL y escuchará el botón físico durante 30 segundos. No enviará órdenes para iniciar vibraciones."
+            text = "Desconecta temporalmente la pulsera de Samsung Wearable antes de conectar. La conexión directa de esta aplicación es exclusiva. Mantén esta aplicación abierta durante el uso. Una pulsación del botón físico anuncia la hora; también puedes probarla desde aquí. El anuncio automático cada 15 minutos es opcional."
             textSize = 18f
-            setPadding(0, 24, 0, 24)
+            setPadding(0, 20, 0, 20)
         }
-        val checkButton = Button(this).apply {
-            text = "Comprobar conexiones"
-            setOnClickListener { checkPermissionAndRead() }
+        connectButton = Button(this).apply {
+            text = "Conectar con Galaxy Fit3"
+            setOnClickListener { checkPermissionAndConnect() }
         }
-        testButton = Button(this).apply {
-            text = "Iniciar conexión exclusiva"
-            setOnClickListener { checkPermissionAndTest() }
+        hourButton = Button(this).apply {
+            text = "Probar anuncio de hora"
+            isEnabled = false
+            setOnClickListener { startHourAnnouncement() }
         }
-        resultText = TextView(this).apply {
+        autoButton = Button(this).apply {
+            text = "Activar anuncios cada 15 minutos"
+            isEnabled = false
+            setOnClickListener { toggleAutomaticAnnouncements() }
+        }
+        val disconnectButton = Button(this).apply {
+            text = "Desconectar"
+            setOnClickListener { disconnect("Conexión cerrada por solicitud.") }
+        }
+        statusText = TextView(this).apply {
             textSize = 18f
-            text = "Primero desconecta temporalmente la Fit3 de Samsung Wearable. Después inicia la conexión exclusiva."
+            text = "Estado: desconectado. Desconecta Samsung Wearable y pulsa Conectar."
             setPadding(0, 24, 0, 0)
             contentDescription = text
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         layout.addView(heading)
         layout.addView(explanation)
-        layout.addView(checkButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        layout.addView(resultText)
+        layout.addView(connectButton, fullWidth())
+        layout.addView(hourButton, fullWidth())
+        layout.addView(autoButton, fullWidth())
+        layout.addView(disconnectButton, fullWidth())
+        layout.addView(statusText)
         setContentView(layout)
+        handler.post(autoCheckRunnable)
     }
 
-    private fun hasBluetoothPermission(): Boolean =
-        Build.VERSION.SDK_INT < 31 ||
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    private fun fullWidth() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
-    private fun checkPermissionAndRead() {
-        if (!hasBluetoothPermission()) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), requestCode)
-            return
-        }
-        readConnections()
-    }
+    private fun hasPermission() = Build.VERSION.SDK_INT < 31 ||
+        checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    private fun checkPermissionAndTest() {
-        if (testInProgress) {
-            showResult("La exploración ya está en curso. Espera a que termine.")
-            return
-        }
-        if (!hasBluetoothPermission()) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), requestCode + 1)
-            return
-        }
-        exploreGatt()
+    private fun checkPermissionAndConnect() {
+        if (!hasPermission()) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 41)
+        } else connect()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            if (requestCode == this.requestCode) readConnections()
-            if (requestCode == this.requestCode + 1) exploreGatt()
-        } else if (requestCode == this.requestCode || requestCode == this.requestCode + 1) {
-            showResult("Permiso Bluetooth no concedido. No se realizó la consulta ni la exploración.")
-        }
+        if (requestCode == 41 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) connect()
+        else if (requestCode == 41) announce("Permiso Bluetooth denegado.")
     }
 
     @Suppress("MissingPermission")
-    private fun readConnections() {
+    private fun connect() {
+        if (connected || gatt != null) {
+            announce("Ya existe una conexión o se está conectando.")
+            return
+        }
         try {
-            val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
-            val adapter = manager.adapter
+            val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
             if (adapter == null || !adapter.isEnabled) {
-                showResult("Bluetooth está apagado. Enciéndelo y vuelve a comprobar.")
+                announce("Bluetooth está apagado. Actívalo y vuelve a intentarlo.")
                 return
             }
-            val devices = manager.getConnectedDevices(BluetoothProfile.GATT)
-            if (devices.isEmpty()) {
-                showResult("Android no muestra dispositivos conectados al perfil GATT en este momento.")
+            val device = adapter.bondedDevices.firstOrNull {
+                (try { it.name } catch (_: Exception) { null })?.contains("Galaxy Fit3", true) == true
+            }
+            if (device == null) {
+                announce("No encuentro una Galaxy Fit3 emparejada. Comprueba el emparejamiento Bluetooth.")
                 return
             }
-            val lines = devices.mapIndexed { index, device ->
-                val name = try { device.name ?: "Nombre no disponible" } catch (_: SecurityException) { "Nombre no disponible" }
-                "${index + 1}. $name"
+            setStatus("Conectando directamente con Galaxy Fit3. Samsung Wearable debe permanecer desconectado.")
+            connectButton.isEnabled = false
+            gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE)
+            if (gatt == null) {
+                connectButton.isEnabled = true
+                announce("Android no pudo iniciar la conexión GATT.")
             }
-            showResult("Dispositivos conectados que Android informa en GATT:\n" + lines.joinToString("\n"))
-        } catch (_: SecurityException) {
-            showResult("Android no concedió acceso a la información Bluetooth.")
         } catch (e: Exception) {
-            showResult("No se pudo consultar Bluetooth: ${e.javaClass.simpleName}.")
+            connectButton.isEnabled = true
+            announce("Error al conectar: \${e.javaClass.simpleName}.")
         }
     }
 
-    @Suppress("MissingPermission")
-    private fun exploreGatt() {
-        val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
-        val adapter = manager.adapter
-        if (adapter == null || !adapter.isEnabled) {
-            showResult("Bluetooth está apagado. No se inició la exploración.")
-            return
-        }
-        // No reutilizar getConnectedDevices(GATT): esa lista representa conexiones
-        // existentes de otras aplicaciones (por ejemplo Samsung Wearable).
-        // Tomar el dispositivo emparejado y abrir nuestra propia conexión directa.
-        val device = try {
-            adapter.bondedDevices.firstOrNull {
-                (try { it.name } catch (_: SecurityException) { null })?.contains("Galaxy Fit3", ignoreCase = true) == true
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                runOnUiThread { setStatus("Conectado. Buscando el servicio SAP…") }
+                try { g.discoverServices() } catch (_: Exception) { disconnect("No se pudieron descubrir los servicios.") }
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                runOnUiThread {
+                    connected = false
+                    notificationsReady = false
+                    writer = null
+                    gatt = null
+                    updateButtons()
+                    setStatus("La conexión Bluetooth se cerró. Vuelve a conectar.")
+                }
+                try { g.close() } catch (_: Exception) {}
             }
-        } catch (_: Exception) {
-            null
-        }
-        if (device == null) {
-            showResult("No encuentro una Galaxy Fit3 emparejada con este teléfono. Comprueba el emparejamiento Bluetooth y vuelve a intentarlo.")
-            return
         }
 
-        testInProgress = true
-        finished = false
-        notificationEnabled = false
-        notificationCount = 0
-        startupNotificationCount = 0
-        buttonNotificationCount = 0
-        buttonTestPhase = false
-        pendingSapWriter = null
-        logLines.clear()
-        testButton.isEnabled = false
-        showResult("Abriendo conexión GATT directa con el dispositivo emparejado. La aplicación no reutiliza la conexión de Samsung Wearable. Si Samsung Wearable sigue conectado, desconéctalo y vuelve a intentarlo.")
-        try {
-            gatt = device.connectGatt(this, false, object : BluetoothGattCallback() {
-                override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-                    if (finished) return
-                    if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                        appendLog("Conexión GATT directa desde el dispositivo emparejado: establecida.")
-                        val started = try { g.discoverServices() } catch (_: SecurityException) { false }
-                        if (!started) closeWithResult("La conexión se abrió, pero Android no pudo iniciar el descubrimiento de servicios.")
-                        else showLog("Conexión establecida. Descubriendo servicios GATT…")
-                    } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        val detail = if (logLines.isEmpty()) "La conexión se cerró antes de obtener resultados." else "La conexión se cerró."
-                        finishGatt(g, detail + "\nComprueba si Samsung Wearable continúa conectado y sincronizando.")
-                    }
-                }
-
-                override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-                    if (finished) return
-                    if (status != BluetoothGatt.GATT_SUCCESS) {
-                        closeWithResult("Android no pudo descubrir los servicios. Código: $status.")
-                        return
-                    }
-
-                    var notifyCharacteristic: BluetoothGattCharacteristic? = null
-                    var writeCharacteristic: BluetoothGattCharacteristic? = null
-                    val services = g.services
-                    appendLog("Servicios encontrados: ${services.size}.")
-                    for (service in services) {
-                        appendLog("Servicio: ${service.uuid}")
-                        for (characteristic in service.characteristics) {
-                            val properties = characteristic.properties
-                            val labels = mutableListOf<String>()
-                            if (properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) labels.add("lectura")
-                            if (properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) labels.add("escritura")
-                            if (properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) labels.add("escritura sin respuesta")
-                            if (properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) labels.add("notificaciones")
-                            if (properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) labels.add("indicaciones")
-                            appendLog("  Característica: ${characteristic.uuid}. Propiedades: ${if (labels.isEmpty()) "sin propiedades reconocidas" else labels.joinToString(", ")}.")
-                            if (characteristic.uuid == sapNotifyUuid) notifyCharacteristic = characteristic
-                            if (characteristic.uuid == sapWriteUuid) writeCharacteristic = characteristic
-                        }
-                    }
-                    appendLog("Característica SAP de escritura conocida: ${if (writeCharacteristic != null) "encontrada" else "no encontrada"}.")
-                    val target = notifyCharacteristic
-                    val writer = writeCharacteristic
-                    if (target == null || writer == null) {
-                        closeWithResult("Exploración terminada. No se encontraron las dos características SAP necesarias. No se envió ningún comando.")
-                    } else {
-                        appendLog("Características SAP de notificación y escritura: encontradas.")
-                        subscribeToNotifications(g, target, writer)
-                    }
-                }
-
-                override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-                    if (finished || descriptor.uuid != cccdUuid) return
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        notificationEnabled = true
-                        appendLog("Suscripción a notificaciones SAP: activada correctamente.")
-                        val writer = pendingSapWriter
-                        if (writer == null) closeWithResult("No se conservó la característica SAP de escritura.") else sendHelloMovil(g, writer)
-                    } else {
-                        closeWithResult("Se encontró SAP, pero Android no pudo activar las notificaciones. Código: $status.")
-                    }
-                }
-
-                override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-                    if (finished) return
-                    val bytes = characteristic.value
-                    recordNotification(characteristic.uuid, bytes)
-                }
-
-                override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-                    if (finished) return
-                    recordNotification(characteristic.uuid, value)
-                }
-            }, BluetoothDevice.TRANSPORT_LE)
-            if (gatt == null) {
-                finishTest()
-                showResult("Android no pudo iniciar la conexión GATT.")
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                disconnect("No se pudieron descubrir los servicios GATT. Código $status.")
                 return
             }
-            handler.postDelayed(timeoutRunnable, 75000)
-        } catch (e: SecurityException) {
-            finishTest()
-            showResult("Android denegó el permiso para iniciar la conexión Bluetooth.")
-        } catch (e: Exception) {
-            finishTest()
-            showResult("Falló la exploración GATT: ${e.javaClass.simpleName}.")
+            val service = g.getService(UUID.fromString("00001a1a-0000-1000-8000-00805f9b34fb"))
+            val notifyChar = service?.getCharacteristic(notifyUuid)
+            val writeChar = service?.getCharacteristic(writeUuid)
+            if (notifyChar == null || writeChar == null) {
+                disconnect("No se encontraron las características SAP necesarias.")
+                return
+            }
+            writer = writeChar
+            val descriptor = notifyChar.getDescriptor(cccdUuid)
+            if (descriptor == null || !g.setCharacteristicNotification(notifyChar, true)) {
+                disconnect("No se pudo preparar la recepción de notificaciones SAP.")
+                return
+            }
+            val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            if (Build.VERSION.SDK_INT >= 33) {
+                val result = g.writeDescriptor(descriptor, value)
+                if (result != BluetoothStatusCodes.SUCCESS) disconnect("Android rechazó la suscripción SAP: $result.")
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    descriptor.value = value
+                    if (!g.writeDescriptor(descriptor)) disconnect("No se pudo activar la suscripción SAP.")
+                }
+            }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (descriptor.uuid != cccdUuid) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                disconnect("Falló la suscripción a las notificaciones SAP: $status.")
+                return
+            }
+            notificationsReady = true
+            sendHelloAndInitialize(g)
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            handleNotification(characteristic.uuid, characteristic.value ?: byteArrayOf())
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            handleNotification(characteristic.uuid, value)
         }
     }
 
     @Suppress("MissingPermission", "DEPRECATION")
-    private fun sendHelloMovil(connection: BluetoothGatt, writer: BluetoothGattCharacteristic) {
-        // Saludo SAP idéntico al que inicia la sesión en el script Python.
-        // Se transmite como bytes sin encapsular en mensaje() y sin respuesta.
-        val helloHex = "68 15 04 01 00 FF 03 53 41 50 5F 42 44 33 46 30 33 32 36 39 41 41 45 45 42 44 35 39 42 30 41 39 36 34 41 38 32 43 38 34 33 34 46 01 01 F4 00 00 03 D4 53 4D 2D 41 33 37 36 42 00 00 00 00 00 00 00 00 73 61 6D 73 75 6E 67 00 00 00 00 00 00 00 00 73 61 6D 73 75 6E 67 00 00 00 00 00 00 00 00 FF FF FF FF FF FF 02"
-        val hello = helloHex.split(" ").map { it.toInt(16).toByte() }.toByteArray()
-        writer.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-        val accepted = if (Build.VERSION.SDK_INT >= 33) {
-            connection.writeCharacteristic(writer, hello, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
-        } else {
-            writer.value = hello
-            connection.writeCharacteristic(writer)
-        }
+    private fun sendHelloAndInitialize(g: BluetoothGatt) {
+        val ch = writer ?: return
+        val accepted = writeNoResponse(g, ch, hello)
         if (!accepted) {
-            closeWithResult("Las notificaciones se activaron, pero Android rechazó el envío de HELLO_MOVIL. No se inició la escucha.")
+            disconnect("Android rechazó HELLO_MOVIL.")
             return
         }
-        appendLog("Saludo SAP HELLO_MOVIL enviado (" + hello.size + " bytes, escritura sin respuesta).")
-        showResult("Saludo SAP enviado. Esperando 300 milisegundos para enviar la orden de parada SAP, igual que el script Python. No se iniciarán vibraciones.")
+        // Igual que el programa Python: esperar 300 ms y enviar parada inicial.
         handler.postDelayed({
-            if (finished) return@postDelayed
-            // El script Python envía parar(cliente) 300 ms después del saludo.
-            // Primer contador de una sesión nueva: 0x40.
-            // mensaje(bytes([01, 40, 1F, 1F, 0F])) =
-            // 00 05 03 C0 01 40 1F 1F 0F F2 51 (CRC-16/ARC, big-endian).
-            val stopCommand = byteArrayOf(
-                0x00, 0x05, 0x03, 0xC0.toByte(), 0x01, 0x40,
-                0x1F, 0x1F, 0x0F, 0xF2.toByte(), 0x51
-            )
-            val stopAccepted = if (Build.VERSION.SDK_INT >= 33) {
-                connection.writeCharacteristic(
-                    writer,
-                    stopCommand,
-                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                ) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                run {
-                    writer.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    writer.value = stopCommand
-                    connection.writeCharacteristic(writer)
+            if (gatt !== g || !notificationsReady) return@postDelayed
+            sendStop {
+                handler.postDelayed({
+                    if (gatt !== g) return@postDelayed
+                    connected = true
+                    updateButtons()
+                    announce("Galaxy Fit3 conectada. Pulsa el botón físico para escuchar la hora.")
                 }
             }
-            if (!stopAccepted) {
-                closeWithResult("Android aceptó HELLO_MOVIL, pero rechazó la orden SAP de parada que el script Python envía después. No se enviaron órdenes para iniciar vibraciones.")
-                return@postDelayed
-            }
-            appendLog("Orden SAP de parada enviada 300 ms después de HELLO_MOVIL: " +
-                stopCommand.joinToString(" ") { "%02X".format(it) })
-            appendLog("Inicio de fase de observación inicial: 3 segundos. Todavía no pulses el botón.")
-            showResult("Secuencia SAP enviada. Espera: estoy separando las respuestas iniciales del dispositivo. En unos segundos te avisaré cuándo pulsar el botón físico.")
-            handler.postDelayed({
-                if (finished) return@postDelayed
-                buttonTestPhase = true
-                appendLog("INICIO DE FASE DE PRUEBA DEL BOTÓN FÍSICO.")
-                showResult("Ahora pulsa UNA SOLA VEZ el botón físico de la Galaxy Fit3. Tienes 30 segundos. TalkBack anunciará las notificaciones recibidas. No se iniciarán vibraciones.")
-                handler.postDelayed({
-                    if (!finished) {
-                        val summary = "Prueba terminada. Notificaciones totales: $notificationCount. " +
-                            "Durante el inicio SAP: $startupNotificationCount. " +
-                            "Durante la fase del botón: $buttonNotificationCount."
-                        closeWithResult(summary + "\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
-                    }
-                }, 30000)
-            }, 3000)
         }, 300)
     }
 
-    @Suppress("MissingPermission")
-    private fun subscribeToNotifications(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic, writer: BluetoothGattCharacteristic) {
-        pendingSapWriter = writer
-        val props = characteristic.properties
-        val enableValue = when {
-            props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            props and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 -> BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-            else -> {
-                closeWithResult("La característica SAP existe, pero no anuncia soporte para notificaciones ni indicaciones.")
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun writeNoResponse(g: BluetoothGatt, ch: BluetoothGattCharacteristic, data: ByteArray): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+            } else {
+                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                ch.value = data
+                g.writeCharacteristic(ch)
+            }
+        } catch (_: Exception) { false }
+    }
+
+    private fun handleNotification(uuid: UUID, data: ByteArray) {
+        if (uuid != notifyUuid || !data.contentEquals(buttonPacket)) return
+        if (!connected || busy) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastButtonAt < 250) return
+        lastButtonAt = now
+        runOnUiThread {
+            statusText.text = "Botón físico detectado. Anunciando la hora."
+            statusText.announceForAccessibility("Botón físico detectado. Anunciando la hora.")
+        }
+        startHourAnnouncement()
+    }
+
+    private fun nextToggle(): Int {
+        val value = toggle
+        toggle = if (toggle == 0x40) 0x50 else 0x40
+        return value
+    }
+
+    private fun crc16Arc(data: ByteArray): Int {
+        var crc = 0
+        for (byte in data) {
+            crc = crc xor (byte.toInt() and 0xFF)
+            repeat(8) { crc = if ((crc and 1) != 0) (crc ushr 1) xor 0xA001 else crc ushr 1 }
+        }
+        return crc and 0xFFFF
+    }
+
+    private fun makeCommand(start: Boolean): ByteArray {
+        val body = byteArrayOf(0x01, nextToggle().toByte(), 0x1F, 0x1F, if (start) 0x0D else 0x0F)
+        val crc = crc16Arc(body)
+        return byteArrayOf(
+            0x00, 0x05, 0x03, 0xC0.toByte(),
+            *body,
+            ((crc ushr 8) and 0xFF).toByte(), (crc and 0xFF).toByte()
+        )
+    }
+
+    private fun sendStart(): Boolean {
+        val g = gatt ?: return false
+        val ch = writer ?: return false
+        return writeNoResponse(g, ch, makeCommand(true))
+    }
+
+    private fun sendStop(onComplete: (() -> Unit)? = null) {
+        val g = gatt
+        val ch = writer
+        if (g == null || ch == null) {
+            onComplete?.invoke()
+            return
+        }
+        val ok = writeNoResponse(g, ch, makeCommand(false))
+        if (!ok) runOnUiThread { setStatus("Aviso: Android no aceptó el comando de parada.") }
+        onComplete?.invoke()
+    }
+
+    private data class Pulse(val duration: Long, val pause: Long)
+
+    private fun decimalPattern(value: Int): List<Pulse> {
+        if (value == 0) return listOf(Pulse(60, 120))
+        val pulses = mutableListOf<Pulse>()
+        repeat(value / 10) { pulses.add(Pulse(500, 750)) }
+        repeat(value % 10) { pulses.add(Pulse(100, 750)) }
+        return pulses
+    }
+
+    private fun startHourAnnouncement() {
+        if (!connected || !notificationsReady) {
+            announce("Primero conecta la Galaxy Fit3.")
+            return
+        }
+        if (busy) {
+            announce("Ya hay un anuncio de hora en curso.")
+            return
+        }
+        val calendar = Calendar.getInstance()
+        val hour24 = calendar.get(Calendar.HOUR_OF_DAY)
+        val hour12 = if (hour24 % 12 == 0) 12 else hour24 % 12
+        val minute = calendar.get(Calendar.MINUTE)
+        busy = true
+        updateButtons()
+        announce("Anunciando la hora. Hora.")
+        runPattern(decimalPattern(hour12)) {
+            handler.postDelayed({
+                announce("Minutos.")
+                runPattern(decimalPattern(minute)) {
+                    handler.postDelayed({
+                        busy = false
+                        updateButtons()
+                        setStatus("Hora anunciada. Puedes pulsar de nuevo el botón físico.")
+                    }, 500)
+                }
+            }, 1250)
+        }
+    }
+
+    private fun runPattern(pattern: List<Pulse>, done: () -> Unit) {
+        if (pattern.isEmpty()) {
+            done()
+            return
+        }
+        fun pulseAt(index: Int) {
+            if (index >= pattern.size) {
+                done()
                 return
             }
-        }
-        val descriptor = characteristic.getDescriptor(cccdUuid)
-        if (descriptor == null) {
-            closeWithResult("La característica SAP existe, pero no contiene el descriptor estándar para activar notificaciones.")
-            return
-        }
-        val localEnabled = connection.setCharacteristicNotification(characteristic, true)
-        if (!localEnabled) {
-            closeWithResult("Android no pudo activar localmente la recepción de notificaciones.")
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            val writeStatus = connection.writeDescriptor(descriptor, enableValue)
-            if (writeStatus != BluetoothStatusCodes.SUCCESS) {
-                closeWithResult("Android rechazó la configuración de notificaciones. Código: $writeStatus.")
-            } else {
-                appendLog("Solicitud de suscripción enviada al dispositivo.")
+            if (gatt == null || !connected) {
+                busy = false
+                updateButtons()
+                announce("Se perdió la conexión. Se canceló el patrón.")
+                return
             }
+            val pulse = pattern[index]
+            if (!sendStart()) {
+                sendStop()
+                busy = false
+                updateButtons()
+                announce("No se pudo enviar el inicio de la vibración. Patrón cancelado.")
+                return
+            }
+            handler.postDelayed({
+                sendStop()
+                handler.postDelayed({ pulseAt(index + 1) }, pulse.pause)
+            }, pulse.duration)
+        }
+        pulseAt(0)
+    }
+
+    private fun toggleAutomaticAnnouncements() {
+        if (!connected) return
+        autoEnabled = !autoEnabled
+        if (autoEnabled) {
+            lastAutoAt = SystemClock.elapsedRealtime()
+            lastAutoKey = currentQuarterKey()
+            announce("Anuncios automáticos cada quince minutos activados.")
         } else {
-            @Suppress("DEPRECATION")
-            run {
-                descriptor.value = enableValue
-                if (!connection.writeDescriptor(descriptor)) {
-                    closeWithResult("Android no pudo enviar la configuración de notificaciones.")
-                } else {
-                    appendLog("Solicitud de suscripción enviada al dispositivo.")
+            announce("Anuncios automáticos desactivados.")
+        }
+        updateButtons()
+    }
+
+    private fun currentQuarterKey(): String {
+        val c = Calendar.getInstance()
+        return "\${c.get(Calendar.YEAR)}-\${c.get(Calendar.DAY_OF_YEAR)}-\${c.get(Calendar.HOUR_OF_DAY)}-\${c.get(Calendar.MINUTE)}"
+    }
+
+    private val autoCheckRunnable = object : Runnable {
+        override fun run() {
+            if (autoEnabled && connected && !busy) {
+                val c = Calendar.getInstance()
+                val minute = c.get(Calendar.MINUTE)
+                val key = currentQuarterKey()
+                val elapsed = SystemClock.elapsedRealtime() - lastAutoAt
+                if (minute in listOf(0, 15, 30, 45) && key != lastAutoKey && elapsed >= 300000L) {
+                    lastAutoKey = key
+                    lastAutoAt = SystemClock.elapsedRealtime()
+                    startHourAnnouncement()
                 }
             }
+            handler.postDelayed(this, 5000)
         }
     }
 
-    private val timeoutRunnable = Runnable {
-        if (!finished) closeWithResult("Se agotó el tiempo de espera. La exploración se cerrará sin enviar comandos.")
-    }
-
-    private fun recordNotification(uuid: UUID, value: ByteArray?) {
-        notificationCount++
-        val phase = if (buttonTestPhase) {
-            buttonNotificationCount++
-            "FASE BOTÓN"
-        } else {
-            startupNotificationCount++
-            "INICIO SAP"
+    private fun updateButtons() {
+        runOnUiThread {
+            connectButton.isEnabled = !connected && gatt == null
+            hourButton.isEnabled = connected && !busy
+            autoButton.isEnabled = connected
+            autoButton.text = if (autoEnabled) "Desactivar anuncios cada 15 minutos" else "Activar anuncios cada 15 minutos"
         }
-        val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
-            .format(java.util.Date())
-        val hex = value?.joinToString(" ") { "%02X".format(it) } ?: "sin datos"
-        appendLog("[$time] [$phase] Notificación SAP en $uuid: $hex")
-        showLog("Notificación SAP recibida a las $time. Fase: $phase. Total: $notificationCount.")
     }
 
-    private fun appendLog(line: String) {
-        logLines.add(line)
+    private fun setStatus(message: String) {
+        statusText.text = "Estado: $message"
+        statusText.contentDescription = statusText.text
     }
 
-    private fun showLog(intro: String) {
-        showResult(intro + "\n\n" + logLines.joinToString("\n"))
-    }
-
-    private fun closeWithResult(message: String) {
-        val current = gatt
-        if (current != null) finishGatt(current, message) else {
-            finishTest()
-            showResult(message)
+    private fun announce(message: String) {
+        runOnUiThread {
+            setStatus(message)
+            statusText.announceForAccessibility(message)
         }
     }
 
     @Suppress("MissingPermission")
-    private fun finishGatt(current: BluetoothGatt, message: String) {
-        if (finished) return
-        finished = true
-        handler.removeCallbacks(timeoutRunnable)
-        try {
-            val notifyChar = current.services.flatMap { it.characteristics }.firstOrNull { it.uuid == sapNotifyUuid }
-            if (notifyChar != null) current.setCharacteristicNotification(notifyChar, false)
-        } catch (_: Exception) {}
-        try { current.disconnect() } catch (_: Exception) {}
-        try { current.close() } catch (_: Exception) {}
-        if (gatt === current) gatt = null
-        finishTest()
-        showLog(message)
-    }
-
-    private fun finishTest() {
-        handler.removeCallbacks(timeoutRunnable)
-        testInProgress = false
-        testButton.isEnabled = true
-    }
-
-    private fun showResult(message: String) {
-        runOnUiThread {
-            resultText.text = message
-            resultText.contentDescription = message
-            resultText.announceForAccessibility(message)
+    private fun disconnect(message: String) {
+        autoEnabled = false
+        connected = false
+        notificationsReady = false
+        busy = false
+        val current = gatt
+        gatt = null
+        writer = null
+        if (current != null) {
+            try {
+                val ch = current.getService(UUID.fromString("00001a1a-0000-1000-8000-00805f9b34fb"))?.getCharacteristic(notifyUuid)
+                if (ch != null) current.setCharacteristicNotification(ch, false)
+                current.disconnect()
+                current.close()
+            } catch (_: Exception) {}
         }
+        updateButtons()
+        announce(message)
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(timeoutRunnable)
-        gatt?.let {
-            try { it.disconnect() } catch (_: Exception) {}
-            try { it.close() } catch (_: Exception) {}
-        }
-        gatt = null
+        handler.removeCallbacks(autoCheckRunnable)
+        disconnect("Aplicación cerrada; conexión finalizada.")
         super.onDestroy()
+    }
+
+    private fun hex(value: String): ByteArray {
+        val clean = value.replace(" ", "")
+        return ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
     }
 }
