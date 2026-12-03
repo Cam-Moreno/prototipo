@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private var gatt: BluetoothGatt? = null
     private var testInProgress = false
     private var finished = false
+    private var connectionWasEstablished = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -147,6 +148,7 @@ class MainActivity : Activity() {
 
         testInProgress = true
         finished = false
+        connectionWasEstablished = false
         testButton.isEnabled = false
         showResult("Intentando abrir una conexión GATT independiente con Galaxy Fit3. No se enviarán comandos.")
         try {
@@ -154,19 +156,20 @@ class MainActivity : Activity() {
                 override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                     runOnUiThread {
                         if (finished) return@runOnUiThread
+                        if (finished) return@runOnUiThread
                         if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                            showResult("Conexión GATT independiente establecida. Desconectando ahora, sin enviar comandos.")
-                            finished = true
+                            connectionWasEstablished = true
                             handler.removeCallbacks(timeoutRunnable)
+                            showResult("Conexión GATT independiente establecida. Desconectando ahora, sin enviar comandos.")
                             try { g.disconnect() } catch (_: Exception) { finishGatt(g) }
                         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                            val message = if (status == BluetoothGatt.GATT_SUCCESS) {
-                                "La conexión se cerró correctamente, pero no llegó a establecerse una sesión GATT independiente."
+                            val message = if (connectionWasEstablished) {
+                                "La conexión GATT independiente se estableció y después se cerró correctamente."
                             } else {
                                 "No se pudo establecer la conexión GATT. Código de estado Bluetooth: " + status + "."
                             }
                             finishGatt(g)
-                            showResult(message + " Samsung Health podría necesitar unos instantes para recuperar su conexión.")
+                            showResult(message + " Comprueba si Samsung Health continúa sincronizando.")
                         }
                     }
                 }
@@ -189,7 +192,6 @@ class MainActivity : Activity() {
     private val timeoutRunnable = Runnable {
         val current = gatt
         if (!finished && current != null) {
-            finished = true
             showResult("La conexión no respondió en 12 segundos. Cerrando el intento. Esto no confirma que la Fit3 rechace dos clientes.")
             finishGatt(current)
         } else {
@@ -199,6 +201,7 @@ class MainActivity : Activity() {
 
     @Suppress("MissingPermission")
     private fun finishGatt(current: BluetoothGatt) {
+        finished = true
         try { current.disconnect() } catch (_: Exception) {}
         try { current.close() } catch (_: Exception) {}
         if (gatt === current) gatt = null
