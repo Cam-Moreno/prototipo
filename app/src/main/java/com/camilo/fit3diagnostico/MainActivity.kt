@@ -60,7 +60,7 @@ class MainActivity : Activity() {
             contentDescription = text
         }
         val explanation = TextView(this).apply {
-            text = "Desconecta temporalmente la pulsera de Samsung Wearable antes de conectar. La conexión directa de esta aplicación es exclusiva. Mantén esta aplicación abierta durante el uso. Una pulsación del botón físico anuncia la hora; también puedes probarla desde aquí. El anuncio automático cada 15 minutos es opcional."
+            text = "Desconecta temporalmente la pulsera de Samsung Wearable antes de conectar. La conexión directa de esta aplicación es exclusiva. Al conectar se iniciará un servicio persistente con una notificación para mantener la detección del botón en segundo plano, incluso con la pantalla apagada. Una pulsación del botón físico anuncia la hora; también puedes probarla desde aquí."
             textSize = 18f
             setPadding(0, 20, 0, 20)
         }
@@ -139,7 +139,7 @@ class MainActivity : Activity() {
             }
             setStatus("Conectando directamente con Galaxy Fit3. Samsung Wearable debe permanecer desconectado.")
             connectButton.isEnabled = false
-            gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE)
+            startBackgroundService()\n            gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
                 connectButton.isEnabled = true
                 announce("Android no pudo iniciar la conexión GATT.")
