@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import android.os.Build
@@ -319,10 +320,10 @@ class MainActivity : Activity() {
         if (finished) return
         finished = true
         handler.removeCallbacks(timeoutRunnable)
-        try { current.setCharacteristicNotification(
-            current.services.flatMap { it.characteristics }.firstOrNull { it.uuid == sapNotifyUuid } ?: return,
-            false
-        ) } catch (_: Exception) {}
+        try {
+            val notifyChar = current.services.flatMap { it.characteristics }.firstOrNull { it.uuid == sapNotifyUuid }
+            if (notifyChar != null) current.setCharacteristicNotification(notifyChar, false)
+        } catch (_: Exception) {}
         try { current.disconnect() } catch (_: Exception) {}
         try { current.close() } catch (_: Exception) {}
         if (gatt === current) gatt = null
