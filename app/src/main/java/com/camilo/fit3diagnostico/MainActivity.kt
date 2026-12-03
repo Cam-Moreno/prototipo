@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private var finished = false
     private var notificationEnabled = false
     private var notificationCount = 0
+    private var startupNotificationCount = 0
+    private var buttonNotificationCount = 0
+    private var buttonTestPhase = false
     private var pendingSapWriter: BluetoothGattCharacteristic? = null
     private val logLines = mutableListOf<String>()
 
@@ -163,6 +166,9 @@ class MainActivity : Activity() {
         finished = false
         notificationEnabled = false
         notificationCount = 0
+        startupNotificationCount = 0
+        buttonNotificationCount = 0
+        buttonTestPhase = false
         pendingSapWriter = null
         logLines.clear()
         testButton.isEnabled = false
@@ -233,19 +239,13 @@ class MainActivity : Activity() {
 
                 override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
                     if (finished) return
-                    val bytes = if (Build.VERSION.SDK_INT >= 33) characteristic.value else characteristic.value
-                    val hex = bytes?.joinToString(" ") { "%02X".format(it) } ?: "sin datos"
-                    notificationCount++
-                    appendLog("Notificación SAP recibida en ${characteristic.uuid}: $hex")
-                    showLog("Notificación SAP recibida. Total durante la prueba: $notificationCount. La escucha continúa.")
+                    val bytes = characteristic.value
+                    recordNotification(characteristic.uuid, bytes)
                 }
 
                 override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
                     if (finished) return
-                    val hex = value.joinToString(" ") { "%02X".format(it) }
-                    notificationCount++
-                    appendLog("Notificación SAP recibida en ${characteristic.uuid}: $hex")
-                    showLog("Notificación SAP recibida. Total durante la prueba: $notificationCount. La escucha continúa.")
+                    recordNotification(characteristic.uuid, value)
                 }
             }, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
@@ -253,7 +253,7 @@ class MainActivity : Activity() {
                 showResult("Android no pudo iniciar la conexión GATT.")
                 return
             }
-            handler.postDelayed(timeoutRunnable, 45000)
+            handler.postDelayed(timeoutRunnable, 75000)
         } catch (e: SecurityException) {
             finishTest()
             showResult("Android denegó el permiso para iniciar la conexión Bluetooth.")
@@ -312,17 +312,22 @@ class MainActivity : Activity() {
             }
             appendLog("Orden SAP de parada enviada 300 ms después de HELLO_MOVIL: " +
                 stopCommand.joinToString(" ") { "%02X".format(it) })
-            showResult("Secuencia de inicio SAP completada: HELLO_MOVIL y orden de parada. Pulsa una sola vez el botón físico de la Galaxy Fit3. Escuchando durante 30 segundos. No se iniciarán vibraciones.")
+            appendLog("Inicio de fase de observación inicial: 3 segundos. Todavía no pulses el botón.")
+            showResult("Secuencia SAP enviada. Espera: estoy separando las respuestas iniciales del dispositivo. En unos segundos te avisaré cuándo pulsar el botón físico.")
             handler.postDelayed({
-                if (!finished) {
-                    val summary = if (notificationCount == 0) {
-                        "Ventana de escucha terminada. No se recibieron notificaciones SAP después de HELLO_MOVIL y la orden de parada."
-                    } else {
-                        "Ventana de escucha terminada. Notificaciones SAP recibidas: $notificationCount."
+                if (finished) return@postDelayed
+                buttonTestPhase = true
+                appendLog("INICIO DE FASE DE PRUEBA DEL BOTÓN FÍSICO.")
+                showResult("Ahora pulsa UNA SOLA VEZ el botón físico de la Galaxy Fit3. Tienes 30 segundos. TalkBack anunciará las notificaciones recibidas. No se iniciarán vibraciones.")
+                handler.postDelayed({
+                    if (!finished) {
+                        val summary = "Prueba terminada. Notificaciones totales: $notificationCount. " +
+                            "Durante el inicio SAP: $startupNotificationCount. " +
+                            "Durante la fase del botón: $buttonNotificationCount."
+                        closeWithResult(summary + "\\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
                     }
-                    closeWithResult(summary + "\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
-                }
-            }, 30000)
+                }, 30000)
+            }, 3000)
         }, 300)
     }
 
@@ -370,6 +375,22 @@ class MainActivity : Activity() {
 
     private val timeoutRunnable = Runnable {
         if (!finished) closeWithResult("Se agotó el tiempo de espera. La exploración se cerrará sin enviar comandos.")
+    }
+
+    private fun recordNotification(uuid: UUID, value: ByteArray?) {
+        notificationCount++
+        val phase = if (buttonTestPhase) {
+            buttonNotificationCount++
+            "FASE BOTÓN"
+        } else {
+            startupNotificationCount++
+            "INICIO SAP"
+        }
+        val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+            .format(java.util.Date())
+        val hex = value?.joinToString(" ") { "%02X".format(it) } ?: "sin datos"
+        appendLog("[$time] [$phase] Notificación SAP en $uuid: $hex")
+        showLog("Notificación SAP recibida a las $time. Fase: $phase. Total: $notificationCount.")
     }
 
     private fun appendLog(line: String) {
