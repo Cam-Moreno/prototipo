@@ -109,13 +109,27 @@ class MainActivity : Activity() {
     private fun checkPermissionAndConnect() {
         if (!hasPermission()) {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 41)
-        } else connect()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
+            return
+        }
+        connect()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 41 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) connect()
-        else if (requestCode == 41) announce("Permiso Bluetooth denegado.")
+        if (requestCode == 41 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            checkPermissionAndConnect()
+        } else if (requestCode == 41) {
+            announce("Permiso Bluetooth denegado.")
+        } else if (requestCode == 42) {
+            // Android permite iniciar el servicio conectado aunque se deniegue el permiso
+            // de notificaciones; en ese caso el aviso puede quedar visible solo en el gestor del sistema.
+            connect()
+        }
     }
 
     @Suppress("MissingPermission")
