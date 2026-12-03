@@ -324,7 +324,7 @@ class MainActivity : Activity() {
                         val summary = "Prueba terminada. Notificaciones totales: $notificationCount. " +
                             "Durante el inicio SAP: $startupNotificationCount. " +
                             "Durante la fase del botón: $buttonNotificationCount."
-                        closeWithResult(summary + "\\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
+                        closeWithResult(summary + "\nNo se enviaron patrones ni órdenes para iniciar vibraciones.")
                     }
                 }, 30000)
             }, 3000)
