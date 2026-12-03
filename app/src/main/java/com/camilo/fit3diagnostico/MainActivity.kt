@@ -153,9 +153,11 @@ class MainActivity : Activity() {
             }
             setStatus("Conectando directamente con Galaxy Fit3. Samsung Wearable debe permanecer desconectado.")
             connectButton.isEnabled = false
-            startBackgroundService()\n            gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE)
+            startBackgroundService()
+            gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
                 connectButton.isEnabled = true
+                stopBackgroundService()
                 announce("Android no pudo iniciar la conexión GATT.")
             }
         } catch (e: Exception) {
@@ -175,6 +177,7 @@ class MainActivity : Activity() {
                     notificationsReady = false
                     writer = null
                     gatt = null
+                    stopBackgroundService()
                     updateButtons()
                     setStatus("La conexión Bluetooth se cerró. Vuelve a conectar.")
                 }
