@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var finished = false
     private var notificationEnabled = false
     private var notificationCount = 0
+    private var pendingSapWriter: BluetoothGattCharacteristic? = null
     private val logLines = mutableListOf<String>()
 
     private val sapNotifyUuid = UUID.fromString("797ae4e9-2e58-4fe8-b48d-b5c79599fb9b")
@@ -162,6 +163,7 @@ class MainActivity : Activity() {
         finished = false
         notificationEnabled = false
         notificationCount = 0
+        pendingSapWriter = null
         logLines.clear()
         testButton.isEnabled = false
         showResult("Abriendo conexión GATT independiente. Después se consultarán los servicios. No se enviarán comandos de vibración.")
@@ -222,7 +224,8 @@ class MainActivity : Activity() {
                     if (status == BluetoothGatt.GATT_SUCCESS) {
                         notificationEnabled = true
                         appendLog("Suscripción a notificaciones SAP: activada correctamente.")
-                        sendHelloMovil(g, writer)
+                        val writer = pendingSapWriter
+                        if (writer == null) closeWithResult("No se conservó la característica SAP de escritura.") else sendHelloMovil(g, writer)
                     } else {
                         closeWithResult("Se encontró SAP, pero Android no pudo activar las notificaciones. Código: $status.")
                     }
@@ -293,6 +296,7 @@ class MainActivity : Activity() {
 
     @Suppress("MissingPermission")
     private fun subscribeToNotifications(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic, writer: BluetoothGattCharacteristic) {
+        pendingSapWriter = writer
         val props = characteristic.properties
         val enableValue = when {
             props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
