@@ -27,9 +27,11 @@ jobs:
           INNER_ZIP="$(find /tmp/fit3-input -maxdepth 2 -type f -name 'prototipo-fit3-android-diagnostico-v0.3.zip' -print -quit)"
           test -n "$INNER_ZIP"
           unzip -q "$INNER_ZIP" -d /tmp/fit3-project
-          SETTINGS_FILE="$(find /tmp/fit3-project -type f -name settings.gradle.kts -print -quit)"
-          test -n "$SETTINGS_FILE"
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          APP_GRADLE="$(grep -rl 'versionName = "0.3.0"' /tmp/fit3-project --include=build.gradle.kts | head -n 1)"
+          test -n "$APP_GRADLE"
+          PROJECT_DIR="$(dirname "$(dirname "$APP_GRADLE")")"
+          test -f "$PROJECT_DIR/settings.gradle.kts"
+          grep -q 'versionName = "0.3.0"' "$APP_GRADLE"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Using project at: $PROJECT_DIR"
           find "$PROJECT_DIR" -maxdepth 2 -type f | sort | head -80
